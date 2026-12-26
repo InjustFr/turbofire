@@ -8,10 +8,10 @@ EXTENSION = ["extension/*", "Makefile"]
 PHPS = ["8.3-cli", "8.4-cli", "8.5-cli", "8.5-zts", "8.6-cli", "8.6-zts"]
 TYPESCRIPT = ["packages/*", "package.json", "package-lock.json", "tsconfig.base.json", "eslint.config.js", "Makefile"]
 COMMAND_LINE = ["packages/cli/*", "packages/profile/*", "package.json", "package-lock.json", "tsconfig.base.json"]
-IMAGES = ["php:8.3-cli", "php:8.6-zts", "php:8.5-cli-alpine", "dunglas/frankenphp:1-php8.3"]
+IMAGES = ["php:8.3-cli", "php:8.6-zts", "php:8.5-cli-alpine", "dunglas/frankenphp:1-php8.3", "php:8.6-fpm"]
 JOBS = {
     **{"PHP " + php: ("docker", "make test-image PHP_IMAGE=php:" + php, EXTENSION + ["verification/docker/extension.sh"]) for php in PHPS},
-    **{"Image " + image: ("docker", "make image BASE_IMAGE=" + image, EXTENSION + ["README.md", "verification/image.sh"]) for image in IMAGES},
+    **{"Image " + image: ("docker", "make image BASE_IMAGE=" + image, EXTENSION + ["README.md", "verification/image.sh"] + (["verification/fastcgi.py"] if image.endswith("-fpm") else [])) for image in IMAGES},
     "FrankenPHP workers": ("docker", "make worker", EXTENSION + ["verification/docker/*"]),
     "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
     "TypeScript": ("node22", "make ts", TYPESCRIPT),
@@ -36,6 +36,7 @@ def self_test():
     images = ["Image " + image for image in IMAGES]
     assert plan(["README.md", "docs/guides/frontend.md"])["test"] == images
     assert plan(["verification/image.sh"])["test"] == images
+    assert plan(["verification/fastcgi.py"])["test"] == ["Image php:8.6-fpm"]
     assert plan(["CONTRIBUTING.md", "docs/guides/frontend.md"])["test"] == []
     assert plan(["extension/engine.h"])["test"] == [name for name in JOBS if not name.startswith("TypeScript")]
     assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]

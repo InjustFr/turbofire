@@ -50,6 +50,7 @@ dockerfile=$(block 'dockerfile turbofire') || { echo "$dockerfile"; exit 1; }
 build=$(block 'sh turbofire-build') || { echo "$build"; exit 1; }
 run_php=$(block 'sh turbofire-run') || { echo "$run_php"; exit 1; }
 run_frankenphp=$(block 'sh turbofire-run-frankenphp') || { echo "$run_frankenphp"; exit 1; }
+run_fpm=$(block 'sh turbofire-run-fpm') || { echo "$run_fpm"; exit 1; }
 grep -q '^FROM scratch AS turbofire-source$' <<<"$dockerfile" || die "the README Dockerfile has no turbofire-source stage, so the working tree would not be built"
 
 mkdir "$work/source" "$work/project" "$work/project/public"
@@ -66,6 +67,13 @@ cat >"$work/project/public/worker.php" <<'P'
 function turbofire_work(): string { return strrev('krow'); }
 $handler = function () { echo turbofire_work(); };
 while (frankenphp_handle_request($handler)) {}
+P
+cat >"$work/project/public/fpm.php" <<'P'
+<?php
+function turbofire_page(): string { return strrev('egap'); }
+function turbofire_earlier(): void {}
+if (isset($_GET['earlier'])) turbofire_earlier();
+echo turbofire_page(), ' ', getmypid(), ' ', getenv('TURBOFIRE_TOKEN') === false ? 'unseen' : 'seen';
 P
 cd "$work/project" || exit 1
 eval "$build"
@@ -103,11 +111,15 @@ check $? "the image holds the name of the variable and no token"
 script='command -v frankenphp'
 if inside "$name" >/dev/null; then
   flavor=frankenphp run=$run_frankenphp scheme=https
+elif script='command -v php-fpm'; inside "$name" >/dev/null; then
+  flavor=fpm run=$run_fpm scheme=fcgi
+  grep -q -- '-p 127\.0\.0\.1:9000:9000' <<<"$run" || die "the php-fpm run block of README.md must publish port 9000 on 127.0.0.1 only"
 else
   flavor=php run=$run_php scheme=http
 fi
 
 get(){ curl -sfk --max-time 10 "$@"; }
+[ $flavor != fpm ] || get(){ python3 "$root/verification/fastcgi.py" "$@"; }
 count(){ find "$work/project/profiles" -name '*.json' | wc -l | xargs; }
 expect(){
   local answered=$? i
@@ -122,8 +134,9 @@ start(){
   eval "$run"
   [ -n "$port" ] || die "the $flavor run block publishes no port"
   url=$scheme://localhost:$(command docker port "$container" "$port/tcp" | head -1 | sed 's/.*://')
-  for _ in $(seq 60); do get "$url/index.php" >/dev/null && return; sleep 0.25; done
+  for _ in $(seq 60); do get "$url/index.php" >/dev/null 2>&1 && return; sleep 0.25; done
   command docker logs "$container"
+  get "$url/index.php" >/dev/null
   die "the $flavor server does not answer on $scheme"
 }
 stop(){ command docker rm -f "$container" >/dev/null; }
@@ -154,5 +167,28 @@ if [ $flavor = frankenphp ]; then
   [ -n "$profile" ] && grep -q '"turbofire_work"' "$profile"; check $? "the worker profile holds the called function"
   [ "$(get "$url/worker.php")" = work ]; expect "the next worker request is not recorded" 1
   stop
+fi
+
+if [ $flavor = fpm ]; then
+  for clear_env in no yes; do
+    pool=$'[www]\npm = static\npm.max_children = 1' seen=seen sees=sees
+    [ $clear_env = no ] || pool+=$'\nclear_env = yes' seen=unseen sees='does not see'
+    printf '%s\n' "$pool" >"$work/pool.conf"
+    start "$token" -v "$work/pool.conf:/usr/local/etc/php-fpm.d/zz-turbofire.conf:ro"
+    label="clear_env = $clear_env"
+    read -r body _ variable <<<"$(get "$url/fpm.php?earlier")"
+    [ "$body $variable" = "page $seen" ]; expect "$label: the page $sees TURBOFIRE_TOKEN and is not recorded" 0
+    read -r _ process _ <<<"$(get -H "X-Turbofire: $token" "$url/fpm.php?id=hidden")"
+    [ -n "$process" ]; expect "$label: the token records one profile while PHP-FPM runs" 1
+    profile=$(find "$work/project/profiles" -name '*.json' | head -1)
+    [ -n "$profile" ] && grep -q '"turbofire_page"' "$profile" && ! grep -q turbofire_earlier "$profile"
+    check $? "$label: the profile holds the function of this request and none of the earlier one"
+    [ -n "$profile" ] && ! grep -q hidden "$profile"; check $? "$label: the query string is not in the profile"
+    read -r _ next _ <<<"$(get "$url/fpm.php")"
+    [ -n "$process" ] && [ "$next" = "$process" ]; expect "$label: the next request of the same process is not recorded" 1
+    command docker stop "$container" >/dev/null
+    [ "$(command docker inspect -f '{{.State.ExitCode}}' "$container")" = 0 ]; expect "$label: docker stop ends PHP-FPM with code 0 and records nothing" 1
+    stop
+  done
 fi
 exit $fail
