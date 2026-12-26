@@ -2,16 +2,56 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The web interface, comparing profiles, the `report` command and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands work from a clone of this repository. The web interface, comparing profiles and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
 ### PHP
 
-You need PHP 8.3 or later with its development headers, and a C compiler.
+You need PHP 8.3 or later with its development headers and a C compiler. The `turbofire` command also needs Node 22.13 or later (or 24); the extension itself does not need Node. The command is not on npm yet: run it from a clone.
 
 ```sh
+npm ci
 make extension
+npx turbofire run your-script.php --its-own-options
+npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
+```
+
+`node_modules/.bin/turbofire` also works from any other folder.
+
+`run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
+
+`report <profile>` reads a PHP profile (not yet a sampled Node one) and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
+
+| Option | Default | |
+|---|---|---|
+| `--json` | off | the same facts as one JSON object |
+| `--limit <n>` | `10` | lines in each ranking |
+
+An example, cut to one ranking:
+
+```markdown
+# Turbofire profile
+
+`/app/orders.php`, `php` `8.6.1`, 2026-12-26T16:08:24.260Z
+
+Total time 198 ms, peak memory 6.78 MB, 1895531 calls, 16 functions.
+
+Call counts are exact. Times come from tracing, which adds a small cost to each call.
+
+## Hottest by self time
+
+2 of 16 functions.
+
+| Function | Calls | Time/call | Self | Inclusive | Self net memory | Self peak growth | Location | Main caller |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Order::{closure:Order::total():5}` | 1316520 | 41.9 ns | 55.2 ms | 55.2 ms | 0 B | 0 B | `/app/orders.php:5` | `array_map` ×1316520 |
+| `array_map` | 109710 | 982 ns | 52.5 ms | 108 ms | 39.3 MB | 0 B | built in | `Order::total` ×109710 |
+```
+
+Without Node, set an environment variable:
+
+```sh
 TURBOFIRE_TRACE=1 php -d extension=$PWD/extension/modules/turbofire.so your-script.php
 ```
 
