@@ -17,6 +17,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -25,6 +28,11 @@
 #define TF_REALLOC(pointer, size) perealloc(pointer, size, 1)
 #include "engine.h"
 
+#define TF_SAMPLE_INTERVAL 1000000
+#define TF_SAMPLE_DEPTH 1024
+
+typedef enum { TF_OFF, TF_TRACE, TF_SAMPLE } tf_mode;
+
 typedef struct {
 	zend_string *name;
 	zend_string *class_name;
@@ -32,8 +40,16 @@ typedef struct {
 	uint32_t line;
 } tf_function;
 
+typedef struct {
+	pthread_t thread;
+	pid_t pid;
+	zend_atomic_bool *interrupt;
+	atomic_bool due, stop;
+} tf_sampler;
+
 ZEND_BEGIN_MODULE_GLOBALS(turbofire)
 	bool active;
+	bool sampling;
 	bool resident;
 	bool awaiting_request;
 	char *output_dir;
@@ -46,6 +62,7 @@ ZEND_BEGIN_MODULE_GLOBALS(turbofire)
 	tf_stack main_stack;
 	HashTable fiber_stacks;
 	tf_sample started;
+	tf_sampler sampler;
 ZEND_END_MODULE_GLOBALS(turbofire)
 
 ZEND_DECLARE_MODULE_GLOBALS(turbofire)
@@ -120,8 +137,8 @@ static zend_always_inline tf_sample tf_measure(const zend_turbofire_globals *g)
 	return sample;
 }
 
-static bool tf_requested(void);
-static void tf_start(void);
+static tf_mode tf_requested(void);
+static void tf_start(tf_mode mode);
 static void tf_finish(void);
 
 static void tf_begin(zend_execute_data *execute_data)
@@ -129,9 +146,12 @@ static void tf_begin(zend_execute_data *execute_data)
 	zend_turbofire_globals *g = TF_GLOBALS();
 	if (UNEXPECTED(g->awaiting_request)) {
 		g->awaiting_request = false;
-		if (tf_requested()) {
+		tf_mode mode = tf_requested();
+		if (mode == TF_TRACE) {
 			zend_memory_reset_peak_usage();
-			tf_start();
+		}
+		if (mode != TF_OFF) {
+			tf_start(mode);
 		}
 	}
 	if (g->active) {
@@ -188,16 +208,21 @@ static void tf_worker_begin(zend_execute_data *execute_data)
 static void tf_worker_end(zend_execute_data *execute_data, zval *return_value)
 {
 	TF(awaiting_request) = false;
-	if (TF(active)) {
+	if (TF(active) || TF(sampling)) {
 		tf_finish();
 	}
+}
+
+static bool tf_is_request_loop(const zend_function *function)
+{
+	return !ZEND_USER_CODE(function->type) && function->common.function_name
+		&& zend_string_equals_literal(function->common.function_name, "frankenphp_handle_request");
 }
 
 static zend_observer_fcall_handlers tf_observe(zend_execute_data *execute_data)
 {
 	const zend_function *function = execute_data->func;
-	if (TF(resident) && !ZEND_USER_CODE(function->type) && function->common.function_name
-		&& zend_string_equals_literal(function->common.function_name, "frankenphp_handle_request")) {
+	if (TF(resident) && tf_is_request_loop(function)) {
 		return (zend_observer_fcall_handlers) { tf_worker_begin, tf_worker_end };
 	}
 	if (!TF(active) && !TF(resident)) {
@@ -206,26 +231,164 @@ static zend_observer_fcall_handlers tf_observe(zend_execute_data *execute_data)
 	return (zend_observer_fcall_handlers) { tf_begin, tf_end };
 }
 
-static bool tf_requested(void)
+static void tf_charge(zend_turbofire_globals *g, uint32_t node)
+{
+	g->main_stack.base = node;
+	tf_tree_charge(&g->tree, (tf_sample) { tf_now(), 0, 0 });
+	g->main_stack.base = TF_ROOT;
+}
+
+static bool tf_entering(const zend_execute_data *frame)
+{
+	const zend_op_array *code = &frame->func->op_array;
+	for (const zend_op *op = code->opcodes; op < frame->opline; op++) {
+		if (op->opcode != ZEND_RECV && op->opcode != ZEND_RECV_INIT) {
+			return false;
+		}
+	}
+	for (const zend_op *op = code->opcodes; op < code->opcodes + code->last; op++) {
+		switch (op->opcode) {
+			case ZEND_JMP:
+				if (OP_JMP_ADDR(op, op->op1) == frame->opline) return false;
+				break;
+			case ZEND_JMPZ:
+			case ZEND_JMPNZ:
+			case ZEND_JMPZ_EX:
+			case ZEND_JMPNZ_EX:
+				if (OP_JMP_ADDR(op, op->op2) == frame->opline) return false;
+				break;
+		}
+	}
+	return true;
+}
+
+static void tf_take_sample(zend_turbofire_globals *g)
+{
+	uint32_t functions[TF_SAMPLE_DEPTH];
+	uint32_t depth = 0;
+	zend_execute_data *frame = EG(current_execute_data);
+	if (frame && frame->func && ZEND_USER_CODE(frame->func->type) && tf_entering(frame)) {
+		frame = frame->prev_execute_data;
+	}
+	for (; frame && depth < TF_SAMPLE_DEPTH; frame = frame->prev_execute_data) {
+		zend_function *function = frame->func;
+		if (!function || (!ZEND_USER_CODE(function->type) && !function->common.function_name)) {
+			continue;
+		}
+		if (g->resident && tf_is_request_loop(function)) {
+			break;
+		}
+		functions[depth++] = tf_function_id(g, function);
+	}
+	uint32_t node = TF_ROOT;
+	while (depth) {
+		uint32_t child = tf_tree_child(&g->tree, node, functions[--depth]);
+		if (child == TF_NONE) {
+			g->tree.dropped++;
+			break;
+		}
+		node = child;
+	}
+	tf_charge(g, node);
+}
+
+static void (*tf_previous_interrupt)(zend_execute_data *execute_data);
+
+static void tf_interrupt(zend_execute_data *execute_data)
+{
+	zend_turbofire_globals *g = TF_GLOBALS();
+	if (g->sampling && atomic_exchange(&g->sampler.due, false)) {
+		tf_take_sample(g);
+	}
+	if (tf_previous_interrupt) {
+		tf_previous_interrupt(execute_data);
+	}
+}
+
+static void *tf_sample_loop(void *argument)
+{
+	tf_sampler *sampler = argument;
+	const struct timespec pause = { 0, TF_SAMPLE_INTERVAL };
+	while (!atomic_load(&sampler->stop)) {
+		nanosleep(&pause, NULL);
+		atomic_store(&sampler->due, true);
+		zend_atomic_bool_store_ex(sampler->interrupt, true);
+	}
+	return NULL;
+}
+
+static bool tf_sampler_start(tf_sampler *sampler)
+{
+	sigset_t all, previous;
+	sampler->pid = getpid();
+	sampler->interrupt = &EG(vm_interrupt);
+	atomic_store(&sampler->due, false);
+	atomic_store(&sampler->stop, false);
+	sigfillset(&all);
+	pthread_sigmask(SIG_SETMASK, &all, &previous);
+	int failed = pthread_create(&sampler->thread, NULL, tf_sample_loop, sampler);
+	pthread_sigmask(SIG_SETMASK, &previous, NULL);
+	return !failed;
+}
+
+static bool tf_jit_loses_values(void)
+{
+	/* opcache's function JIT with register allocation loses local variables when PHP takes an interrupt (seen on 8.3 to 8.6) */
+	const char *jit = zend_ini_string(ZEND_STRL("opcache.jit"), 0);
+	if (!jit || !zend_ini_long(ZEND_STRL("opcache.jit_buffer_size"), 0)) {
+		return false;
+	}
+	if (strcmp(jit, "function") == 0) {
+		return true;
+	}
+	char *end;
+	long crto = strtol(jit, &end, 10);
+	return end != jit && !*end && crto / 100 % 10 != 0 && crto / 10 % 10 != 5;
+}
+
+static tf_mode tf_parse_mode(const char *mode, size_t length)
+{
+	if (!length || (length == strlen("trace") && !memcmp(mode, "trace", length))) {
+		return TF_TRACE;
+	}
+	if (length == strlen("sample") && !memcmp(mode, "sample", length)) {
+		return TF_SAMPLE;
+	}
+	php_log_err("turbofire: unknown mode, expected trace or sample");
+	return TF_OFF;
+}
+
+static tf_mode tf_requested(void)
 {
 	if (strcmp(sapi_module.name, "cli") == 0) {
 		const char *trace = getenv("TURBOFIRE_TRACE");
-		return trace && strcmp(trace, "1") == 0;
+		if (!trace || strcmp(trace, "1") != 0) {
+			return TF_OFF;
+		}
+		const char *mode = getenv("TURBOFIRE_MODE");
+		return tf_parse_mode(mode, mode ? strlen(mode) : 0);
 	}
 	size_t length = strlen(TF(token));
 	if (!length) {
-		return false;
+		return TF_OFF;
 	}
 	zend_is_auto_global_str(ZEND_STRL("_SERVER"));
 	zval *server = &PG(http_globals)[TRACK_VARS_SERVER];
 	zval *header = Z_TYPE_P(server) == IS_ARRAY ? zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("HTTP_X_TURBOFIRE")) : NULL;
 	if (!header || Z_TYPE_P(header) != IS_STRING) {
-		return false;
+		return TF_OFF;
 	}
 	zend_string *token = zend_string_init(TF(token), length, 0);
 	bool allowed = php_safe_bcmp(token, Z_STR_P(header)) == 0;
 	zend_string_release(token);
-	return allowed;
+	if (!allowed) {
+		return TF_OFF;
+	}
+	zval *mode = zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("HTTP_X_TURBOFIRE_MODE"));
+	if (!mode) {
+		return TF_TRACE;
+	}
+	return Z_TYPE_P(mode) == IS_STRING ? tf_parse_mode(Z_STRVAL_P(mode), Z_STRLEN_P(mode)) : tf_parse_mode("?", 1);
 }
 
 static void tf_json_string(smart_str *out, const char *value, size_t length)
@@ -236,7 +399,7 @@ static void tf_json_string(smart_str *out, const char *value, size_t length)
 	zval_ptr_dtor(&text);
 }
 
-static void tf_json_function(smart_str *out, const tf_function *function)
+static void tf_json_function(smart_str *out, const tf_function *function, bool sample)
 {
 	smart_str name = {0};
 	if (function->class_name) {
@@ -260,7 +423,7 @@ static void tf_json_function(smart_str *out, const tf_function *function)
 	} else {
 		smart_str_appends(out, "null");
 	}
-	smart_str_append_printf(out, ",%" PRIu32 "]", function->line);
+	smart_str_append_printf(out, ",%" PRIu32 "%s]", function->line, sample ? ",null" : "");
 	smart_str_free(&name);
 }
 
@@ -325,29 +488,39 @@ static void tf_json_measures(smart_str *out, const tf_node *node)
 	smart_str_append_printf(out, "%" PRIu64 ",%" PRId64 ",%" PRIu64 "]", node->time, node->memory, node->peak);
 }
 
-static void tf_report(void)
+static void tf_report(bool sample)
 {
 	const tf_tree *tree = &TF(tree);
 	struct timespec clock;
 	clock_gettime(CLOCK_REALTIME, &clock);
 	uint64_t created = (uint64_t) clock.tv_sec * 1000 + (uint64_t) clock.tv_nsec / 1000000;
+	uint64_t time = tree->last.time - TF(started).time;
 	smart_str out = {0};
-	smart_str_append_printf(&out, "{\"format\":\"turbofire/1\",\"runtime\":\"php\",\"runtimeVersion\":\"%s\",\"mode\":\"trace\",\"createdAt\":%" PRIu64 ",\"label\":", PHP_VERSION, created);
+	smart_str_append_printf(&out, "{\"format\":\"turbofire/1\",\"runtime\":\"php\",\"runtimeVersion\":\"%s\",\"mode\":\"%s\",\"createdAt\":%" PRIu64 ",\"label\":", PHP_VERSION, sample ? "sample" : "trace", created);
 	tf_json_label(&out);
-	smart_str_append_printf(&out, ",\"time\":%" PRIu64 ",\"peakMemory\":%zu,\"droppedCalls\":%" PRIu64 ",\"outside\":[", tree->last.time - TF(started).time, (size_t) tree->last.peak, tree->dropped);
-	tf_json_measures(&out, &tree->nodes[TF_ROOT]);
+	if (sample) {
+		smart_str_append_printf(&out, ",\"timeInterval\":%d,\"memoryInterval\":null,\"counts\":false,\"time\":%" PRIu64 ",\"idle\":null,\"droppedSamples\":%" PRIu64 ",\"outside\":[%" PRIu64 ",null]", TF_SAMPLE_INTERVAL, time, tree->dropped, tree->nodes[TF_ROOT].time);
+	} else {
+		smart_str_append_printf(&out, ",\"time\":%" PRIu64 ",\"peakMemory\":%zu,\"droppedCalls\":%" PRIu64 ",\"outside\":[", time, (size_t) tree->last.peak, tree->dropped);
+		tf_json_measures(&out, &tree->nodes[TF_ROOT]);
+	}
 	smart_str_appends(&out, ",\"functions\":[");
 	for (uint32_t i = 0; i < TF(function_count); i++) {
 		if (i) {
 			smart_str_appendc(&out, ',');
 		}
-		tf_json_function(&out, &TF(functions)[i]);
+		tf_json_function(&out, &TF(functions)[i], sample);
 	}
 	smart_str_appends(&out, "],\"nodes\":[");
 	for (uint32_t i = 1; i < tree->count; i++) {
 		const tf_node *node = &tree->nodes[i];
-		smart_str_append_printf(&out, "%s[%" PRId64 ",%" PRIu32 ",%" PRIu64 ",", i > 1 ? "," : "", (int64_t) node->parent - 1, node->function, node->calls);
-		tf_json_measures(&out, node);
+		smart_str_append_printf(&out, "%s[%" PRId64 ",%" PRIu32 ",", i > 1 ? "," : "", (int64_t) node->parent - 1, node->function);
+		if (sample) {
+			smart_str_append_printf(&out, "%" PRIu64 ",null]", node->time);
+		} else {
+			smart_str_append_printf(&out, "%" PRIu64 ",", node->calls);
+			tf_json_measures(&out, node);
+		}
 	}
 	smart_str_appends(&out, "]}\n");
 	smart_str_0(&out);
@@ -366,10 +539,18 @@ static PHP_GINIT_FUNCTION(turbofire)
 static PHP_MINIT_FUNCTION(turbofire)
 {
 	REGISTER_INI_ENTRIES();
-	if (strcmp(sapi_module.name, "cli") == 0 ? getenv("TURBOFIRE_TRACE") != NULL : *TF(token) != '\0') {
+	bool cli = strcmp(sapi_module.name, "cli") == 0;
+	const char *mode = getenv("TURBOFIRE_MODE");
+	bool sample = mode && strcmp(mode, "sample") == 0;
+	bool armed = cli ? getenv("TURBOFIRE_TRACE") != NULL : *TF(token) != '\0';
+	if (armed && !(cli && sample)) {
 		zend_observer_fcall_register(tf_observe);
 		zend_observer_fiber_switch_register(tf_fiber_switch);
 		zend_observer_fiber_destroy_register(tf_fiber_destroy);
+	}
+	if (armed && (!cli || sample)) {
+		tf_previous_interrupt = zend_interrupt_function;
+		zend_interrupt_function = tf_interrupt;
 	}
 	return SUCCESS;
 }
@@ -380,20 +561,31 @@ static PHP_MSHUTDOWN_FUNCTION(turbofire)
 	return SUCCESS;
 }
 
-static void tf_start(void)
+static void tf_start(tf_mode mode)
 {
+	if (mode == TF_SAMPLE && tf_jit_loses_values()) {
+		php_log_err("turbofire: cannot sample with opcache's function JIT, use opcache.jit=tracing");
+		return;
+	}
 	zend_hash_init(&TF(function_index), 1024, NULL, NULL, 1);
 	zend_hash_init(&TF(fiber_stacks), 8, NULL, tf_stack_free, 1);
-	TF(started) = tf_measure(TF_GLOBALS());
+	TF(started) = mode == TF_SAMPLE ? (tf_sample) { tf_now(), 0, 0 } : tf_measure(TF_GLOBALS());
 	tf_tree_start(&TF(tree), &TF(main_stack), 4096, (uint32_t) MAX(1, MIN(TF(max_nodes), UINT32_MAX - 1)), TF(started));
-	TF(active) = true;
+	if (mode == TF_TRACE) {
+		TF(active) = true;
+		return;
+	}
+	TF(sampling) = tf_sampler_start(&TF(sampler));
+	if (!TF(sampling)) {
+		php_log_err("turbofire: cannot start the sampler");
+		zend_hash_destroy(&TF(function_index));
+		zend_hash_destroy(&TF(fiber_stacks));
+		free(TF(tree).nodes);
+	}
 }
 
-static void tf_finish(void)
+static void tf_release(void)
 {
-	tf_tree_charge(&TF(tree), tf_measure(TF_GLOBALS()));
-	TF(active) = false;
-	tf_report();
 	for (uint32_t i = 0; i < TF(function_count); i++) {
 		tf_function *f = &TF(functions)[i];
 		if (f->name) zend_string_release(f->name);
@@ -410,6 +602,24 @@ static void tf_finish(void)
 	memset(&TF(main_stack), 0, sizeof(tf_stack));
 }
 
+static void tf_finish(void)
+{
+	if (!TF(sampling)) {
+		tf_tree_charge(&TF(tree), tf_measure(TF_GLOBALS()));
+		TF(active) = false;
+		tf_report(false);
+	} else {
+		TF(sampling) = false;
+		if (getpid() == TF(sampler).pid) {
+			atomic_store(&TF(sampler).stop, true);
+			pthread_join(TF(sampler).thread, NULL);
+			tf_charge(TF_GLOBALS(), TF_ROOT);
+			tf_report(true);
+		}
+	}
+	tf_release();
+}
+
 static PHP_RINIT_FUNCTION(turbofire)
 {
 #if defined(ZTS) && defined(COMPILE_DL_TURBOFIRE)
@@ -417,15 +627,16 @@ static PHP_RINIT_FUNCTION(turbofire)
 #endif
 	TF(awaiting_request) = false;
 	TF(resident) = *TF(token) && strcmp(sapi_module.name, "frankenphp") == 0;
-	if (tf_requested()) {
-		tf_start();
+	tf_mode mode = tf_requested();
+	if (mode != TF_OFF) {
+		tf_start(mode);
 	}
 	return SUCCESS;
 }
 
 static PHP_RSHUTDOWN_FUNCTION(turbofire)
 {
-	if (TF(active)) {
+	if (TF(active) || TF(sampling)) {
 		tf_finish();
 	}
 	return SUCCESS;
