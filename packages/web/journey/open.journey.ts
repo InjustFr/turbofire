@@ -247,7 +247,7 @@ test('folding a deep graph with the keyboard keeps a way back into it', async ({
     await block(page, 'level0').focus();
     for (let level = 0; level < 15; level++) await page.keyboard.press('ArrowDown');
     await expect(block(page, 'level15')).toBeFocused();
-    await press(page, 'Show 12 levels', 'button');
+    await press(page, 'Show 8 levels', 'button');
     await expect(block(page, 'level0')).toHaveAttribute('tabindex', '0');
 });
 
@@ -259,7 +259,7 @@ test('the call graph and the flame graph page with the mouse', async ({ page }) 
     await page.getByRole('link', { name: 'Call graph' }).click();
     await expect(box(page, 'spin')).toHaveAccessibleName(/Slowest/);
     await expect(box(page, 'cheap')).toHaveCount(0);
-    await box(page, '1 more function').click();
+    await box(page, '2 more functions').click();
     await expect(box(page, 'cheap')).toBeFocused();
     await box(page, 'work').click();
     await expect(page.getByRole('heading', { name: 'Calls around work' })).toBeVisible();
@@ -297,11 +297,8 @@ test('the call graph and the flame graph page with the keyboard only', async ({ 
     await tabTo(page, box(page, 'graphs.php'));
     await page.keyboard.press('ArrowDown');
     await expect(box(page, 'work')).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(box(page, 'load')).toBeVisible();
     await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await expect(box(page, '1 more function')).toBeFocused();
+    await expect(box(page, '2 more functions')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(box(page, 'cheap')).toBeFocused();
     await page.keyboard.press('ArrowUp');
@@ -341,17 +338,31 @@ test('the call graph stays one tab stop with long names', async ({ page }) => {
 test('the slowest function of a deep profile is on the overview, across the folded levels', async ({ page }) => {
     await view(page, 'overview', 'slow-deep.json');
     await expect(block(page, 'level29')).toBeVisible();
-    await expect(page.getByText('19 levels folded')).toBeVisible();
-    await expect(page.getByText(/The most expensive block of level29 is at level 30/)).toBeVisible();
+    await expect(page.getByText('23 levels folded')).toBeVisible();
     await block(page, 'level0').focus();
     await page.keyboard.press('ArrowDown');
-    await expect(block(page, 'level20')).toBeFocused();
+    await expect(block(page, 'level24')).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(block(page, 'level0')).toBeFocused();
     await press(page, 'Show all levels', 'button');
+    await expect(page.getByText(/The most expensive block of level29 is at level 30/)).toBeVisible();
     await expect(block(page, 'level10')).toBeVisible();
-    await press(page, 'Show 12 levels', 'button');
+    await press(page, 'Show 8 levels', 'button');
     await expect(block(page, 'level10')).toHaveCount(0);
+});
+
+test('a deep call graph folds its chain, opens it and leads on from a function', async ({ page }) => {
+    await view(page, 'calls', 'slow-deep.json');
+    await expect(box(page, 'level29')).toBeInViewport();
+    await page.getByRole('button', { name: /functions folded/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(box(page, 'level1')).toBeFocused();
+
+    await view(page, 'functions', 'slow-deep.json&fn=29');
+    await press(page, 'Show 21 more functions', 'button');
+    await expect(page.locator('.detail__stack').getByRole('link', { name: 'level3', exact: true })).toBeFocused();
+    await press(page, 'Show in the flame graph', 'link');
+    await expect(page.getByRole('heading', { name: 'Zoomed block: level29' })).toBeVisible();
 });
 
 test('a broken file says why and leads back to the list', async ({ page }) => {

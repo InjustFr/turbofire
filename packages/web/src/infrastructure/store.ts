@@ -41,7 +41,9 @@ import { entryName } from '../domain/format.ts';
 import { hottest, named, sentence } from '../domain/sentence.ts';
 import { lift, path, type Tree } from '../domain/stack.ts';
 import { verdict } from '../domain/verdict.ts';
-import { differences, differs, matcher, order, page, PAGE_SIZE, sortKey } from '../domain/table.ts';
+import { differences, differs, matcher, order, page, sortKey } from '../domain/table.ts';
+
+const SHOWN = 10;
 
 export interface Loaded {
     summary: Summary;
@@ -174,24 +176,44 @@ function rowOf({ functions }: Loaded, id: number): Row {
     };
 }
 
-export function table(loaded: Loaded, key: SortKey, direction: Direction, search: string, wanted: number, size = PAGE_SIZE): Page<Row> {
+function keyOf({ functions }: Loaded, key: SortKey): (id: number) => number | string | null {
+    const caller = (id: number): string | null => {
+        const other = (functions[id] as Fn).callers[0]?.other;
+        return other === null || other === undefined ? null : (functions[other] as Fn).name;
+    };
+    return sortKey(functions, key, caller);
+}
+
+export function table(loaded: Loaded, key: SortKey, direction: Direction, search: string, wanted: number): Page<Row> {
     const { functions, orders } = loaded;
     const cached = `${key} ${direction}`;
     let ids = orders.get(cached);
     if (!ids) {
-        const caller = (id: number): string | null => {
-            const other = (functions[id] as Fn).callers[0]?.other;
-            return other === null || other === undefined ? null : (functions[other] as Fn).name;
-        };
-        ids = order(functions.length, sortKey(functions, key, caller), key === 'call' ? 'asc' : direction);
+        ids = order(functions.length, keyOf(loaded, key), key === 'call' ? 'asc' : direction);
         orders.set(cached, ids);
     }
     if (search !== '') {
         const matches = matcher(search);
         ids = ids.filter((id) => matches(functions[id] as Fn));
     }
-    const found = page(ids, wanted, size);
+    const found = page(ids, wanted);
     return { ...found, rows: found.rows.map((id) => rowOf(loaded, id)) };
+}
+
+function telling(loaded: Loaded, key: SortKey, direction: Direction): Page<Row> {
+    const { functions, entry, slowest, mains } = loaded;
+    const picked = new Set<number>();
+    if (functions.length > SHOWN) {
+        for (const id of [entry, slowest, slowest === null ? null : mains[slowest]?.other]) if (typeof id === 'number') picked.add(id);
+        const costly = order(functions.length, (id) => (functions[id] as Fn).selfTime, 'desc');
+        for (let at = 0; picked.size < SHOWN; at++) picked.add(costly[at] as number);
+    } else functions.forEach((_, id) => picked.add(id));
+    let ids = [...picked].sort((a, b) => a - b);
+    if (key !== 'call') {
+        const of = keyOf(loaded, key);
+        ids = Array.from(order(ids.length, (at) => of(ids[at] as number), direction), (at) => ids[at] as number);
+    }
+    return { rows: ids.map((id) => rowOf(loaded, id)), total: functions.length, page: 1, pages: 1 };
 }
 
 export function pathsOf(loaded: Loaded): Paths {
@@ -233,7 +255,7 @@ export function inflatedNames({ summary, functions }: Loaded): string[] {
 export function overview(loaded: Loaded, key: SortKey, direction: Direction, least: number): Overview {
     const { summary, functions, mains, collector } = loaded;
     const facts = sentence(functions, summary.time, summary.outside, (id) => mains[id], collector);
-    const rows = table(loaded, key, direction, '', 1, 10);
+    const rows = telling(loaded, key, direction);
     const garbage = collector === null || summary.time === 0 ? null : (functions[collector] as Fn).selfTime / summary.time;
     return { summary, sentence: facts, table: rows, inflated: inflatedNames(loaded), garbage, flame: flameOf(loaded, least) };
 }
@@ -255,7 +277,13 @@ export function detail(loaded: Loaded, id: number, callersOrder: LinkOrder, call
     };
     const { callers, callees, ...figures } = fn;
     const found = path(tree, id, mains[id]?.other);
+    const paths = pathsOf(loaded);
+    let block: number | null = null;
+    for (let each = 0; each < paths.count; each++) {
+        if (paths.row[each] === id && (block === null || (paths.time[each] as number) > (paths.time[block] as number))) block = each;
+    }
     return {
+        block,
         summary,
         fn: { ...figures, id },
         inflated: !summary.sampled && inflated(fn.calls ?? 0, fn.selfTime),
@@ -284,7 +312,7 @@ export function comparison(beforeText: string, afterText: string): Compared | 't
         const { name, file, status, lineBefore, lineAfter, groupedBefore, groupedAfter, calls, selfTime, timePerCall, selfMemory } = entry;
         const names = { name: visible(name), file: file === null ? null : visible(file) };
         const figures = { calls, selfTime, totalTime: entry.inclusiveTime, timePerCall, selfMemory, peak: entry.selfPeak };
-        return { id, ...names, status, lineBefore, lineAfter, groupedBefore, groupedAfter, ...figures };
+        return { id, ...names, status, lineBefore, lineAfter, groupedBefore, groupedAfter, twin: false, ...figures };
     });
     for (const profile of [before, after]) {
         const first = profile.nodes[0];
@@ -295,6 +323,9 @@ export function comparison(beforeText: string, afterText: string): Compared | 't
         const entry = functions.find((each) => each.name === name && each.file === file);
         if (entry) entry.name = entryName(name, file, visible(profile.label));
     }
+    const named = new Map<string, number>();
+    for (const { name } of functions) named.set(name, (named.get(name) ?? 0) + 1);
+    for (const entry of functions) entry.twin = (named.get(entry.name) as number) > 1;
     const differing = functions.filter(differs).length;
     const side = (profile: Profile, droppedCalls: number) => ({
         label: visible(profile.label),
@@ -343,6 +374,8 @@ export function differenceDetail({ functions, callers }: Compared, id: number, w
         (call): CallerDifference => ({
             id: call.caller,
             name: call.caller === null ? null : (functions[call.caller] as Difference).name,
+            file: call.caller === null ? null : (functions[call.caller] as Difference).file,
+            twin: call.caller !== null && (functions[call.caller] as Difference).twin,
             status: call.status,
             calls: call.calls,
             totalTime: call.inclusiveTime,

@@ -1,124 +1,209 @@
 <script setup lang="ts">
-import { Flame, FolderPlus, MemoryStick } from '@lucide/vue';
+import { Flame, MemoryStick } from '@lucide/vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { Box, CallDrawing, Line, Measure } from '../../domain/model.ts';
-import { keepEnd, segments } from '../../domain/format.ts';
+import type { Box, CallDrawing, Line, Measure, More } from '../../domain/model.ts';
+import { segments, shortName } from '../../domain/format.ts';
 import { useFormat } from '../useFormat.ts';
 
 const WIDTH = 15;
-const HEIGHT = 8.75;
 const APART = 1;
 const BETWEEN = 1.5;
 const LABEL = 1.25;
+const ROW = 1.125;
+const PADDING = 0.75;
+const MORE_WIDTH = 9;
+const MORE_HEIGHT = 1.25;
+const LETTERS = 27;
 
-const props = defineProps<{ drawing: CallDrawing; chosen: number | null; measure: Measure; sampled: boolean; full: boolean }>();
+const props = defineProps<{ drawing: CallDrawing; chosen: number | null; measure: Measure; total: number; sampled: boolean; full: boolean }>();
 const emit = defineEmits<{ choose: [id: number]; open: [key: string] }>();
 const { t } = useI18n();
-const { count, figure } = useFormat();
+const { count, figure, share } = useFormat();
 
 const frame = ref<HTMLElement>();
 const current = ref('');
-const read = ref('');
+const focusedKey = ref('');
+const hovered = ref('');
 
-const value = (amount: number): string => {
+const spoken = (amount: number): string => {
     const text = figure(amount, props.measure);
     return props.sampled ? t('graph.estimated', { value: text }) : text;
 };
+const written = (amount: number): string => {
+    const text = figure(amount, props.measure);
+    return props.sampled ? t('graph.approx', { value: text }) : text;
+};
 const callsText = (calls: number | null): string => (calls === null ? '' : t('graph.calls', { count: count(calls) }, calls));
-const figures = (line: Line): string => [callsText(line.calls), value(line.value)].filter(Boolean).join(' · ');
+const figures = (line: Line, value = spoken): string => [callsText(line.calls), value(line.value)].filter(Boolean).join(' · ');
 const nameOf = (box: Box | undefined): string => (box?.kind === 'function' ? box.name : t('graph.outside'));
 const itself = (calls: number | null): string => (calls === null ? t('graph.recursive') : t('graph.itself', { count: count(calls) }, calls));
+const othersText = (others: number): string => (others === 0 ? '' : t('graph.others', { count: count(others) }, others));
+const foldText = (box: Box): string => t('graph.folded', { count: count(box.folded.length) }, box.folded.length);
+
+function nameLines(name: string): string[] {
+    const short = shortName(name);
+    if (short.length <= LETTERS) return [short];
+    const parts = segments(short);
+    let first = '';
+    while (parts.length > 1 && first.length + (parts[0] as string).length <= LETTERS) first += parts.shift() as string;
+    first ||= short.slice(0, LETTERS);
+    const rest = short.slice(first.length);
+    return [first, rest.length <= LETTERS ? rest : `…${rest.slice(1 - LETTERS)}`];
+}
+
+function content(box: Box) {
+    if (box.kind !== 'function') return { name: [box.kind === 'fold' ? foldText(box) : t('graph.outside')], rows: [] as string[], mark: false };
+    const calls = box.calls === null ? t('graph.unknownCalls') : callsText(box.calls);
+    const rows = [
+        `${t('graph.total', { value: written(box.total) })} · ${t('graph.self', { value: written(box.self) })}`,
+        `${t('graph.share', { share: share(box.total / props.total) })} · ${calls}`,
+        box.selfCalls === undefined ? '' : itself(box.selfCalls),
+        othersText(box.others),
+    ].filter(Boolean);
+    return { name: nameLines(box.name), rows, mark: box.marked };
+}
+
+interface Node {
+    key: string;
+    at: number;
+    side: 'box' | 'above' | 'below' | 'top';
+    more: More | null;
+    level: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
 
 const layout = computed(() => {
-    const { boxes, lines } = props.drawing;
-    const above: Line[][] = boxes.map(() => []);
-    const beneath: Line[][] = boxes.map(() => []);
-    for (const line of lines) {
-        if (!line.counted) continue;
-        const atSource = props.chosen !== null && !line.under;
-        (atSource ? beneath : above)[atSource ? line.from : line.to]?.push(line);
-    }
-    for (const list of above) list.sort((a, b) => Number(a.under) - Number(b.under));
+    const { boxes, lines, top } = props.drawing;
+    const contents = boxes.map(content);
+    const heights = contents.map(({ name, rows, mark }) => PADDING + ROW * (name.length + rows.length + Number(mark)));
     const levels = boxes.reduce((most, box) => Math.max(most, box.level + 1), 0);
+    const tallest = new Array<number>(levels).fill(0);
+    boxes.forEach((box, index) => (tallest[box.level] = Math.max(tallest[box.level] ?? 0, heights[index] ?? 0)));
     const upper = new Array<number>(levels).fill(0);
     const lower = new Array<number>(levels).fill(0);
-    boxes.forEach((box, index) => {
-        upper[box.level] = Math.max(upper[box.level] ?? 0, above[index]?.length ?? 0);
-        lower[box.level] = Math.max(lower[box.level] ?? 0, beneath[index]?.length ?? 0);
-    });
-    const tops: number[] = [];
-    let y = 0;
-    for (let level = 0; level < levels; level++) {
-        y += (level === 0 ? 0 : BETWEEN) + ((upper[level] ?? 0) + (lower[level - 1] ?? 0)) * LABEL;
-        tops.push(y);
-        y += HEIGHT;
+    for (const line of lines) {
+        if (line.under) upper[(boxes[line.to] as Box).level] = LABEL;
+        else if (props.chosen !== null) lower[(boxes[line.from] as Box).level] = LABEL;
     }
-    const place = boxes.map((box) => ({ x: box.column * (WIDTH + APART), y: tops[box.level] ?? 0 }));
-    const labels: { key: string; x: number; y: number; figures: string; from: string | null; marked: boolean }[] = [];
-    const middles = new Map<Line, { x: number; y: number }>();
-    boxes.forEach((_, index) => {
-        const { x, y: top } = place[index] ?? { x: 0, y: 0 };
-        above[index]?.forEach((line, at) => {
-            const y = top - ((above[index]?.length ?? 0) - at) * LABEL - 0.25;
-            const from = line.under ? null : nameOf(boxes[line.from]);
-            labels.push({ key: `${line.from} ${line.to}`, x, y, figures: figures(line), from, marked: line.marked });
-            if (!line.under) middles.set(line, { x, y: y + LABEL / 2 });
-        });
-        beneath[index]?.forEach((line, at) => {
-            labels.push({ key: `${line.from} ${line.to}`, x, y: top + HEIGHT + 0.25 + at * LABEL, figures: figures(line), from: null, marked: line.marked });
-        });
+    const tops: number[] = [];
+    let y = boxes.some((box) => box.above) ? MORE_HEIGHT / 2 : 0;
+    for (let level = 0; level < levels; level++) {
+        y += (level === 0 ? 0 : BETWEEN + (lower[level - 1] ?? 0)) + (upper[level] ?? 0);
+        tops.push(y);
+        y += tallest[level] ?? 0;
+    }
+    const left = (column: number): number => APART + column * (WIDTH + APART);
+    const place = boxes.map((box, index) => ({ x: left(box.column), y: tops[box.level] ?? 0, height: heights[index] ?? 0, bottom: (tops[box.level] ?? 0) + (tallest[box.level] ?? 0) }));
+
+    const nodes: Node[] = [];
+    const button = (at: number, side: 'above' | 'below', more: More): Node => {
+        const { x, y, height } = place[at] as (typeof place)[number];
+        const edge = side === 'above' ? y : y + height;
+        return { key: `more ${more.key}`, at, side, more, level: (boxes[at] as Box).level, x: x + (WIDTH - MORE_WIDTH) / 2, y: edge - MORE_HEIGHT / 2, width: MORE_WIDTH, height: MORE_HEIGHT };
+    };
+    boxes.forEach((box, at) => {
+        const { x, y, height } = place[at] as (typeof place)[number];
+        if (box.above) nodes.push(button(at, 'above', box.above));
+        nodes.push({ key: box.key, at, side: 'box', more: null, level: box.level, x, y, width: WIDTH, height });
+        if (box.below) nodes.push(button(at, 'below', box.below));
     });
-    const paths = lines.map((line) => {
-        const from = place[line.from] ?? { x: 0, y: 0 };
-        const to = place[line.to] ?? { x: 0, y: 0 };
-        const start = `M${from.x + WIDTH / 2} ${from.y + HEIGHT}`;
-        const end = `${to.x + WIDTH / 2} ${to.y}`;
-        const middle = middles.get(line);
-        const turn = from.y + HEIGHT + 0.4;
-        const d = middle
-            ? `${start} V${turn} L${middle.x} ${middle.y} L${end}`
-            : line.under
-              ? `${start} V${turn} H${to.x + WIDTH / 2} V${to.y}`
-              : `${start} V${to.y - 0.4} H${to.x + WIDTH / 2} V${to.y}`;
-        return { d, marked: line.marked };
+    let columns = boxes.reduce((most, box) => Math.max(most, box.column + 1), 0);
+    if (top) nodes.push({ key: 'more top', at: -1, side: 'top', more: top, level: 0, x: left(columns++), y: tops[0] ?? 0, width: MORE_WIDTH, height: MORE_HEIGHT });
+
+    const labels = lines.flatMap((line) => {
+        if (!line.under && props.chosen === null) return [];
+        const at = place[line.under ? line.to : line.from] as (typeof place)[number];
+        return [{ key: `${line.from} ${line.to}`, x: at.x, y: line.under ? at.y - LABEL : at.y + at.height, text: figures(line, written), marked: line.marked }];
     });
-    const columns = boxes.reduce((most, box) => Math.max(most, box.column + 1), 0);
-    const bottom = beneath.reduce((most, list, index) => Math.max(most, (place[index]?.y ?? 0) + HEIGHT + list.length * LABEL), 0);
-    return { place, labels, paths, width: columns * (WIDTH + APART), height: bottom + 0.5 };
+    const structure = lines.map((line) => {
+        const from = place[line.from] as (typeof place)[number];
+        const to = place[line.to] as (typeof place)[number];
+        const start = `M${from.x + WIDTH / 2} ${from.y + from.height}`;
+        return { d: `${start} V${from.bottom + 0.75} H${to.x + WIDTH / 2} V${to.y}`, marked: line.marked };
+    });
+    const height = boxes.reduce((most, box, index) => Math.max(most, (place[index]?.bottom ?? 0) + (lower[box.level] ?? 0)), MORE_HEIGHT) + MORE_HEIGHT / 2;
+    return { contents, place, nodes, labels, structure, width: columns * (WIDTH + APART) + APART, height };
+});
+
+const shownKey = computed(() => hovered.value || focusedKey.value);
+const reached = computed(() => layout.value.nodes.find((node) => node.key === shownKey.value));
+const others = computed(() => {
+    const node = reached.value;
+    if (node?.side !== 'box') return [];
+    const { place } = layout.value;
+    return props.drawing.others
+        .filter((line) => line.to === node.at)
+        .map((line) => {
+            const from = place[line.from] as (typeof place)[number];
+            const to = place[line.to] as (typeof place)[number];
+            return `M${from.x + WIDTH / 2} ${from.y + from.height} V${from.bottom + 0.375} H${to.x - APART / 2} V${to.y - LABEL - 0.25} H${to.x + WIDTH / 2} V${to.y}`;
+        });
 });
 
 const incoming = computed(() => {
     const found = props.drawing.boxes.map(() => [] as string[]);
-    for (const line of props.drawing.lines) {
-        if (line.counted) found[line.to]?.push(t('graph.calledBy', { name: nameOf(props.drawing.boxes[line.from]), figures: figures(line) }));
+    const drawn = props.drawing.boxes.map(() => 0);
+    const { boxes, lines } = props.drawing;
+    const calledBy = (line: Line): void => {
+        if (boxes[line.from]?.kind !== 'fold') found[line.to]?.push(t('graph.calledBy', { name: nameOf(boxes[line.from]), figures: figures(line) }));
+    };
+    lines.forEach(calledBy);
+    for (const line of props.drawing.others) {
+        calledBy(line);
+        drawn[line.to] = (drawn[line.to] ?? 0) + 1;
     }
+    boxes.forEach((box, index) => {
+        const hidden = box.others - (drawn[index] ?? 0) - lines.filter((line) => line.to === index && !line.under).length;
+        if (hidden > 0) found[index]?.push(t('graph.notDrawn', { count: count(hidden) }, hidden));
+    });
     return found;
 });
 
-const groupTitle = (box: Box): string => t(box.key === 'callers' ? 'graph.callers' : 'graph.group', { count: count(box.grouped) }, box.grouped);
+const moreText = (more: More): string => {
+    const text = t(more.key === 'callers' ? 'graph.moreCallers' : 'graph.more', { count: count(more.count) }, more.count);
+    return props.full ? t('graph.moreFull', { text }) : text;
+};
 
-function groupCalls(box: Box): string {
-    if (box.calls === null) return t('graph.unknownCalls');
-    if (box.key !== 'callers') return t('graph.groupCalls', { count: count(box.calls) }, box.calls);
-    return t('graph.callerCalls', { count: count(box.calls), name: nameOf(props.drawing.boxes[0]) }, box.calls);
+function moreLabel({ at, more }: Node): string {
+    const { key, count: hidden, calls, value } = more as More;
+    const owner = at === -1 ? t('graph.outside') : nameOf(props.drawing.boxes[at]);
+    const made =
+        calls === null
+            ? t('graph.unknownCalls')
+            : key === 'callers'
+              ? t('graph.callerCalls', { count: count(calls), name: owner }, calls)
+              : t('graph.groupCalls', { count: count(calls) }, calls);
+    return [
+        t(key === 'callers' ? 'graph.callers' : 'graph.group', { count: count(hidden) }, hidden),
+        key === 'callers' ? '' : t('graph.groupOf', { name: owner }),
+        made,
+        spoken(value),
+        t(props.full ? 'graph.groupFull' : 'graph.openGroup'),
+    ]
+        .filter(Boolean)
+        .join(', ');
 }
 
-function label(box: Box, index: number): string {
-    if (box.kind === 'top') return [t('graph.outside'), ...outgoing(index)].join(', ');
-    if (box.kind === 'group') {
-        const owner = box.key === 'callers' ? '' : t('graph.groupOf', { name: box.parent === null ? t('graph.outside') : nameOf(props.drawing.boxes[box.parent]) });
-        return [groupTitle(box), owner, groupCalls(box), value(box.total), t(props.full ? 'graph.groupFull' : 'graph.openGroup')].filter(Boolean).join(', ');
-    }
+function label(node: Node): string {
+    if (node.side !== 'box') return moreLabel(node);
+    const box = props.drawing.boxes[node.at] as Box;
+    if (box.kind === 'top') return [t('graph.outside'), ...outgoing(node.at)].join(', ');
+    if (box.kind === 'fold') return [foldText(box), t('graph.unfold')].join(', ');
     return [
         box.name,
         box.marked ? t(props.measure === 'time' ? 'graph.slowest' : 'graph.mostMemory') : '',
         box.onPath && !box.marked ? t(props.measure === 'time' ? 'graph.onPathSlowest' : 'graph.onPathMemory') : '',
-        t('graph.total', { value: value(box.total) }),
-        t('graph.self', { value: value(box.self) }),
+        t('graph.total', { value: spoken(box.total) }),
+        t('graph.self', { value: spoken(box.self) }),
+        t('graph.share', { share: share(box.total / props.total) }),
         box.calls === null ? t('graph.unknownCalls') : callsText(box.calls),
         box.selfCalls === undefined ? '' : itself(box.selfCalls),
-        ...(incoming.value[index] ?? []),
+        othersText(box.others),
+        ...(incoming.value[node.at] ?? []),
     ]
         .filter(Boolean)
         .join(', ');
@@ -129,10 +214,11 @@ function outgoing(index: number): string[] {
 }
 
 const active = computed(() => {
-    const found = props.drawing.boxes.findIndex((box) => box.key === current.value);
+    const found = layout.value.nodes.findIndex((node) => node.key === current.value);
     return found === -1 ? 0 : found;
 });
-const markedIndex = computed(() => props.drawing.boxes.findIndex((box) => box.marked));
+const nodeWhere = (wanted: (box: Box) => boolean): number => layout.value.nodes.findIndex((node) => node.side === 'box' && wanted(props.drawing.boxes[node.at] as Box));
+const markedIndex = computed(() => nodeWhere((box) => box.marked));
 
 const element = (index: number): HTMLElement | null => frame.value?.querySelector<HTMLElement>(`[data-box="${index}"]`) ?? null;
 
@@ -140,7 +226,18 @@ function show(index: number): void {
     const box = element(index);
     if (!box || !frame.value) return;
     frame.value.scrollLeft = box.offsetLeft - APART * 8;
-    frame.value.scrollTop = props.chosen === null && index === 0 ? 0 : box.offsetTop - frame.value.clientHeight / 3;
+    frame.value.scrollTop = box.offsetTop - frame.value.clientHeight / 3;
+}
+
+function reveal(): void {
+    const view = frame.value;
+    if (!view) return;
+    view.scrollLeft = 0;
+    view.scrollTop = 0;
+    const box = element(markedIndex.value);
+    if (!box) return;
+    if (box.offsetLeft + box.offsetWidth > view.clientWidth) view.scrollLeft = box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2;
+    view.scrollTop = box.offsetTop + box.offsetHeight + APART * 16 - view.clientHeight;
 }
 
 function focus(index: number): void {
@@ -153,63 +250,87 @@ function bring(): void {
 }
 
 onMounted(() => {
-    show(props.chosen === null ? 0 : Math.max(0, props.drawing.boxes.findIndex((box) => box.id === props.chosen)));
+    if (props.chosen === null) reveal();
+    else show(nodeWhere((box) => box.id === props.chosen));
 });
 
-let opening = false;
+let opening = '';
 let seen = props.chosen;
+let measured = props.measure;
 watch(
     () => props.drawing,
     async (now, before) => {
-        read.value = '';
+        hovered.value = '';
+        focusedKey.value = '';
         const target = props.chosen ?? seen;
         const moved = props.chosen !== seen;
+        const remeasured = props.measure !== measured;
         seen = props.chosen;
+        measured = props.measure;
         await nextTick();
         if (moved) {
-            const index = Math.max(0, now.boxes.findIndex((box) => box.id === target));
+            const index = Math.max(0, nodeWhere((box) => box.id === target));
             show(index);
             focus(index);
+        } else if (opening.startsWith('fold ')) {
+            focus(nodeWhere((box) => box.key === opening.slice(5)));
         } else if (opening) {
-            const known = new Set(before.boxes.map((box) => box.key));
-            const added = now.boxes.findIndex((box) => !known.has(box.key));
+            const known = new Set(before.boxes.flatMap((box) => [box.id, ...box.folded]));
+            const added = nodeWhere((box) => now.boxes.includes(box) && box.id !== null && !known.has(box.id));
             if (added !== -1) focus(added);
-        }
-        opening = false;
+        } else if (remeasured && props.chosen === null) reveal();
+        opening = '';
     },
 );
 
-function choose(box: Box): void {
-    if (box.kind === 'group') {
+function choose(node: Node): void {
+    const box = props.drawing.boxes[node.at];
+    if (node.more) {
         if (props.full) return;
-        opening = true;
-        emit('open', box.key.replace('group ', ''));
-    } else if (box.id !== null && box.id !== props.chosen) emit('choose', box.id);
+        opening = node.more.key;
+        emit('open', node.more.key);
+    } else if (box?.kind === 'fold') {
+        opening = box.key;
+        emit('open', box.key);
+    } else if (box && box.id !== null && box.id !== props.chosen) emit('choose', box.id);
 }
 
-function focused(box: Box, index: number): void {
-    current.value = box.key;
-    read.value = label(box, index);
+function focused(node: Node): void {
+    current.value = node.key;
+    focusedKey.value = node.key;
 }
 
-function neighbour(key: string, index: number): number | undefined {
+function neighbour(key: string, index: number): number {
     const { boxes, lines } = props.drawing;
-    const box = boxes[index] as Box;
-    const leftmost = (all: number[]): number | undefined => all.sort((a, b) => (boxes[a]?.column ?? 0) - (boxes[b]?.column ?? 0))[0];
-    if (key === 'ArrowDown') {
-        const children = boxes.flatMap((each, at) => (each.parent === index && each.level > box.level ? [at] : []));
-        return leftmost(children) ?? lines.find((line) => line.from === index)?.to;
+    const { nodes } = layout.value;
+    const node = nodes[index] as Node;
+    const boxNode = (at: number | null | undefined): number => nodes.findIndex((each) => each.side === 'box' && each.at === at);
+    const sideNode = (side: Node['side']): number => nodes.findIndex((each) => each.side === side && each.at === node.at);
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const row = nodes.flatMap((each, at) => (each.level === node.level ? [at] : [])).sort((a, b) => (nodes[a]?.x ?? 0) - (nodes[b]?.x ?? 0) || a - b);
+        return row[row.indexOf(index) + (key === 'ArrowLeft' ? -1 : 1)] ?? -1;
     }
-    if (key === 'ArrowUp') return box.parent ?? lines.find((line) => line.to === index)?.from;
-    const level = boxes.flatMap((each, at) => (each.level === box.level ? [at] : [])).sort((a, b) => (boxes[a]?.column ?? 0) - (boxes[b]?.column ?? 0));
-    return level[level.indexOf(index) + (key === 'ArrowLeft' ? -1 : 1)];
+    if (node.side === 'top') return -1;
+    const box = boxes[node.at] as Box;
+    const child = nodes.findIndex((each) => each.side === 'box' && boxes[each.at]?.parent === node.at && each.level > box.level);
+    const caller = boxNode(lines.find((line) => line.to === node.at)?.from);
+    if (key === 'ArrowDown') {
+        if (node.side === 'above') return boxNode(node.at);
+        if (node.side === 'below') return child;
+        if (child !== -1) return child;
+        return sideNode('below') !== -1 ? sideNode('below') : boxNode(lines.find((line) => line.from === node.at)?.to);
+    }
+    if (node.side === 'below') return boxNode(node.at);
+    if (node.side === 'above') return caller;
+    if (box.parent !== null) return boxNode(box.parent);
+    return caller !== -1 ? caller : sideNode('above');
 }
 
 function move(event: KeyboardEvent): void {
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     const to = neighbour(event.key, active.value);
-    if (to !== undefined) focus(to);
+    if (to !== -1) focus(to);
 }
 </script>
 
@@ -219,10 +340,12 @@ function move(event: KeyboardEvent): void {
             <button type="button" class="button" @click="bring">{{ t(measure === 'time' ? 'graph.showSlowest' : 'graph.showMemory') }}</button>
             <span class="calls__legend">{{ t('graph.legend') }}</span>
         </p>
+        <p v-if="sampled" class="calls__legend">{{ t('graph.approxNote') }}</p>
         <div ref="frame" class="calls__frame">
             <div class="calls__graph" :style="{ width: `${layout.width}rem`, height: `${layout.height}rem` }" @keydown="move">
                 <svg class="calls__lines" :viewBox="`0 0 ${layout.width} ${layout.height}`" :style="{ width: `${layout.width}rem`, height: `${layout.height}rem` }" aria-hidden="true">
-                    <path v-for="(line, index) in layout.paths" :key="index" class="calls__line" :class="{ 'calls__line--marked': line.marked }" :d="line.d" />
+                    <path v-for="(line, index) in layout.structure" :key="index" class="calls__line" :class="{ 'calls__line--marked': line.marked }" :d="line.d" />
+                    <path v-for="(line, index) in others" :key="`other ${index}`" class="calls__line calls__line--other" :d="line" />
                 </svg>
                 <span
                     v-for="each in layout.labels"
@@ -230,59 +353,55 @@ function move(event: KeyboardEvent): void {
                     class="calls__label"
                     :class="{ 'calls__label--marked': each.marked }"
                     :style="{ left: `${each.x}rem`, top: `${each.y}rem`, width: `${WIDTH}rem` }"
-                    :title="each.from === null ? each.figures : `${each.figures} ${t('graph.from')} ${each.from}`"
+                    :title="each.text"
                     aria-hidden="true"
                 >
-                    <span class="calls__text">
-                        <span class="calls__figures">{{ each.figures }}</span>
-                        <template v-if="each.from !== null">
-                            <span>{{ t('graph.from') }}</span>
-                            <span class="calls__source"><span v-for="(part, at) in segments(each.from).reverse()" :key="at" class="calls__part">{{ part }}</span></span>
-                        </template>
-                    </span>
+                    <span class="calls__text">{{ each.text }}</span>
                 </span>
                 <button
-                    v-for="(box, index) in drawing.boxes"
-                    :key="box.key"
+                    v-for="(node, index) in layout.nodes"
+                    :key="node.key"
                     type="button"
-                    class="calls__box"
-                    :class="[`calls__box--${box.kind}`, { 'calls__box--path': box.onPath, 'calls__box--marked': box.marked, 'calls__box--chosen': chosen !== null && box.id === chosen }]"
-                    :style="{ left: `${layout.place[index]?.x ?? 0}rem`, top: `${layout.place[index]?.y ?? 0}rem`, width: `${WIDTH}rem`, height: `${HEIGHT}rem` }"
+                    :class="
+                        node.more
+                            ? 'calls__more'
+                            : [
+                                  'calls__box',
+                                  `calls__box--${drawing.boxes[node.at]?.kind}`,
+                                  {
+                                      'calls__box--path': drawing.boxes[node.at]?.onPath,
+                                      'calls__box--marked': drawing.boxes[node.at]?.marked,
+                                      'calls__box--chosen': chosen !== null && drawing.boxes[node.at]?.id === chosen,
+                                  },
+                              ]
+                    "
+                    :style="{ left: `${node.x}rem`, top: `${node.y}rem`, width: `${node.width}rem`, height: `${node.height}rem` }"
                     :tabindex="index === active ? 0 : -1"
                     :data-box="index"
-                    :aria-label="label(box, index)"
-                    :aria-current="chosen !== null && box.id === chosen ? 'true' : undefined"
-                    :title="box.kind === 'function' ? box.name : undefined"
-                    :aria-disabled="box.kind === 'group' && full ? 'true' : undefined"
-                    @focus="focused(box, index)"
-                    @mouseenter="read = label(box, index)"
-                    @click="choose(box)"
+                    :aria-label="label(node)"
+                    :aria-current="!node.more && chosen !== null && drawing.boxes[node.at]?.id === chosen ? 'true' : undefined"
+                    :title="node.more ? label(node) : drawing.boxes[node.at]?.name || undefined"
+                    :aria-disabled="node.more && full ? 'true' : undefined"
+                    @focus="focused(node)"
+                    @blur="focusedKey = ''"
+                    @mouseenter="hovered = node.key"
+                    @mouseleave="hovered = ''"
+                    @click="choose(node)"
                 >
-                    <template v-if="box.kind === 'group'">
-                        <span class="calls__mark"><FolderPlus class="calls__icon" aria-hidden="true" />{{ groupTitle(box) }}</span>
-                        <span>{{ groupCalls(box) }}</span>
-                        <span>{{ value(box.total) }}</span>
-                        <span v-if="full">{{ t('graph.groupFull') }}</span>
-                    </template>
-                    <span v-else-if="box.kind === 'top'" class="calls__name">{{ t('graph.outside') }}</span>
+                    <template v-if="node.more">{{ moreText(node.more) }}</template>
                     <template v-else>
-                        <span class="calls__name">
-                            <span><template v-for="(part, at) in segments(keepEnd(box.name, 52))" :key="at"><wbr v-if="at > 0" />{{ part }}</template></span>
-                        </span>
-                        <span v-if="box.marked" class="calls__mark">
+                        <span v-for="(part, at) in layout.contents[node.at]?.name" :key="at" class="calls__name">{{ part }}</span>
+                        <span v-if="layout.contents[node.at]?.mark" class="calls__mark">
                             <component :is="measure === 'time' ? Flame : MemoryStick" class="calls__icon" aria-hidden="true" />{{
                                 t(measure === 'time' ? 'graph.slowest' : 'graph.mostMemory')
                             }}
                         </span>
-                        <span>{{ t('graph.total', { value: value(box.total) }) }}</span>
-                        <span>{{ t('graph.self', { value: value(box.self) }) }}</span>
-                        <span>{{ box.calls === null ? t('graph.unknownCalls') : callsText(box.calls) }}</span>
-                        <span v-if="box.selfCalls !== undefined">{{ itself(box.selfCalls) }}</span>
+                        <span v-for="(row, at) in layout.contents[node.at]?.rows" :key="`row ${at}`" class="calls__row">{{ row }}</span>
                     </template>
                 </button>
             </div>
         </div>
-        <p class="calls__read">{{ read || t(chosen === null ? 'graph.hint' : 'graph.hintAround') }}</p>
+        <p class="calls__read">{{ reached ? label(reached) : t(chosen === null ? 'graph.hint' : 'graph.hintAround') }}</p>
     </section>
 </template>
 
@@ -332,6 +451,11 @@ function move(event: KeyboardEvent): void {
     stroke-width: 0.25;
 }
 
+.calls__line--other {
+    stroke: var(--blue);
+    stroke-width: 0.125;
+}
+
 .calls__label {
     position: absolute;
     display: flex;
@@ -345,29 +469,9 @@ function move(event: KeyboardEvent): void {
 }
 
 .calls__text {
-    display: flex;
-    gap: var(--space-4);
-    min-width: 0;
+    overflow: hidden;
     padding-inline: var(--space-4);
     background: var(--panel);
-}
-
-.calls__figures {
-    flex: none;
-}
-
-.calls__source {
-    display: flex;
-    flex-direction: row-reverse;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    min-width: 0;
-    height: 1.25rem;
-    overflow: hidden;
-}
-
-.calls__part {
-    overflow: hidden;
     text-overflow: ellipsis;
 }
 
@@ -424,23 +528,45 @@ function move(event: KeyboardEvent): void {
     cursor: default;
 }
 
-.calls__box--group,
+.calls__box--fold,
 .calls__box--top {
+    justify-content: center;
     border-style: dashed;
-    border-color: var(--faint);
     background: var(--ground);
 }
 
-.calls__name {
-    display: flex;
+.calls__name,
+.calls__row {
     flex: none;
-    flex-direction: column;
-    justify-content: flex-end;
-    max-height: 2.25rem;
     overflow: hidden;
-    overflow-wrap: anywhere;
-    white-space: normal;
+    text-overflow: ellipsis;
+}
+
+.calls__name {
     font-weight: 600;
+}
+
+.calls__more {
+    position: absolute;
+    z-index: 1;
+    overflow: hidden;
+    padding: 0 var(--space-4);
+    border: var(--space-1) solid var(--faint);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-small);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.calls__more:hover {
+    border-color: var(--blue);
+}
+
+.calls__more[aria-disabled='true'] {
+    cursor: default;
 }
 
 .calls__mark {

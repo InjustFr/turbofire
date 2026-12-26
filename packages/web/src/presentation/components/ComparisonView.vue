@@ -146,6 +146,10 @@ function retry(): void {
                                 <FullName :text="row.name" :most="narrow ? 18 : undefined" :to="{ path: '/compare', query: { ...$route.query, fn: row.id } }" />
                             </strong>
                             <span v-if="row.status !== 'both'" class="mark">{{ t(row.status === 'new' ? 'compare.isNew' : 'compare.isGone') }}</span>
+                            <small v-if="row.twin" class="file">
+                                <FullName v-if="row.file !== null" :text="row.file" :most="narrow ? 20 : 72" />
+                                <template v-else>{{ t('table.builtIn') }}</template>
+                            </small>
                             <small v-if="row.groupedBefore > 1 || row.groupedAfter > 1">
                                 {{ t('compare.grouped', { before: row.groupedBefore, after: row.groupedAfter }) }}
                             </small>
@@ -166,6 +170,11 @@ function retry(): void {
 </template>
 
 <style scoped>
+.file {
+    display: block;
+    color: var(--muted);
+}
+
 .only {
     display: flex;
     flex-wrap: wrap;

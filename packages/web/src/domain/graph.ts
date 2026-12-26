@@ -1,10 +1,11 @@
-import type { Box, CallDrawing, Fn, Line, Link, Measure } from './model.ts';
+import { FIRST_ROWS } from './flame.ts';
+import type { Box, CallDrawing, Fn, Line, Link, Measure, More } from './model.ts';
 import { selfOf, totalOf } from './sentence.ts';
 
-export const LEAST_SHARE = 0.01;
+export const LEAST_SHARE = 0.1;
 export const FIRST_FUNCTIONS = 60;
 export const MOST_FUNCTIONS = 300;
-export const MOST_LINES = 150;
+export const MOST_OTHERS = 20;
 const OPENED = 20;
 
 export interface Wanted {
@@ -40,7 +41,7 @@ function most<T>(all: T[], size: number, value: (entry: T) => number): T[] {
     return best;
 }
 
-function figuresOf({ functions, measure, marked, path }: Wanted, id: number, onPath = path.includes(id)) {
+function figuresOf({ functions, measure, marked, path }: Wanted, id: number) {
     const fn = functions[id] as Fn;
     const own = fn.callers.find((link) => link.other === id);
     return {
@@ -51,24 +52,71 @@ function figuresOf({ functions, measure, marked, path }: Wanted, id: number, onP
         total: totalOf(fn, measure),
         calls: fn.calls,
         selfCalls: own ? own.calls : undefined,
-        grouped: 0,
-        onPath,
+        others: 0,
+        onPath: path.includes(id),
         marked: id === marked,
+        above: null,
+        below: null,
+        folded: [],
     };
 }
 
-function groupOf(measure: Measure, links: Link[]) {
+const BLANK = { id: null, name: '', self: 0, total: 0, calls: null, selfCalls: undefined, others: 0, onPath: false, marked: false, above: null, below: null, folded: [] };
+
+function moreOf(key: string, measure: Measure, links: Link[]): More | null {
+    if (links.length === 0) return null;
     const { calls, value } = sum(links, measure);
-    return { kind: 'group' as const, id: null, name: '', self: 0, total: value, calls, selfCalls: undefined, grouped: links.length, onPath: false, marked: false };
+    return { key, count: links.length, calls, value };
 }
 
 const onPathPair = ({ path }: Wanted, from: number | null, to: number | null): boolean => from !== null && to !== null && path.indexOf(to) > 0 && path[path.indexOf(to) - 1] === from;
 
-function limit(lines: Line[]): { lines: Line[]; leftOut: number } {
-    const rank = (line: Line): number => (line.marked ? 2 : line.under ? 1 : 0);
-    const counted = lines.filter((line) => line.counted).sort((a, b) => rank(b) - rank(a) || b.value - a.value);
-    const kept = new Set(counted.slice(0, MOST_LINES));
-    return { lines: lines.filter((line) => !line.counted || kept.has(line)), leftOut: counted.length - kept.size };
+function otherCallers(wanted: Wanted, boxes: Box[], boxOf: Map<number, number>, to: number, placed: number | null): Line[] {
+    const { functions, measure } = wanted;
+    const box = boxes[to] as Box;
+    const id = box.id as number;
+    const links = (functions[id] as Fn).callers.filter((link) => link.other !== id && link.other !== placed);
+    box.others = links.length;
+    const drawn = links.filter((link) => link.other !== null && boxes[boxOf.get(link.other) ?? -1]?.kind === 'function' && !onPathPair(wanted, link.other, id));
+    return most(drawn, MOST_OTHERS, (link) => link[measure]).map((link) => ({
+        from: boxOf.get(link.other as number) as number,
+        to,
+        calls: link.calls,
+        value: link[measure],
+        marked: false,
+        under: false,
+    }));
+}
+
+function folding({ entry, marked, path }: Wanted, parents: Map<number, number | null>, children: Map<number | null, number[]>): Map<number, number[]> {
+    const safe = new Set([entry, marked, marked === null ? null : path[path.indexOf(marked) - 1]]);
+    const single = (id: number): boolean => children.get(id)?.length === 1;
+    const foldable = (id: number): boolean => {
+        const up = parents.get(id);
+        return up !== null && up !== undefined && single(up) && single(id) && !safe.has(id);
+    };
+    const runs: number[][] = [];
+    const leaves: { chain: Set<number>; length: number }[] = [];
+    for (const [id, up] of parents) {
+        if (!children.has(id)) {
+            const chain = new Set<number>();
+            for (let at: number | null | undefined = id; at !== null && at !== undefined; at = parents.get(at)) chain.add(at);
+            leaves.push({ chain, length: chain.size });
+        }
+        if (!foldable(id) || foldable(up as number)) continue;
+        const run: number[] = [];
+        for (let at = id; foldable(at); at = (children.get(at) as number[])[0] as number) run.push(at);
+        if (run.length > 1) runs.push(run);
+    }
+    const folds = new Map<number, number[]>();
+    for (const run of runs.sort((a, b) => b.length - a.length)) {
+        const first = run[0] as number;
+        const under = leaves.filter((leaf) => leaf.chain.has(first));
+        if (!under.some((leaf) => leaf.length > FIRST_ROWS)) continue;
+        folds.set(first, run);
+        for (const leaf of under) leaf.length -= run.length - 1;
+    }
+    return folds;
 }
 
 export function callGraph(wanted: Wanted): CallDrawing {
@@ -153,55 +201,55 @@ export function callGraph(wanted: Wanted): CallDrawing {
         }
     }
 
+    const folds = folding(wanted, parents, children);
     const boxes: Box[] = [];
     const boxOf = new Map<number, number>();
-    const lines: Line[] = [];
     let column = 0;
-    type Item = { id: number | null; group: Link[] | null; level: number; parent: number | null };
-    const items = (id: number | null, level: number, parent: number | null): Item[] => {
-        const found: Item[] = (children.get(id) ?? []).map((child) => ({ id: child, group: null, level, parent }));
-        const behind: Link[] =
-            id === null ? hiddenTops().map((each) => ({ ...(fn(each).callers[0] as Link), other: each })) : hidden(id);
-        if (behind.length > 0) found.push({ id, group: behind, level, parent });
-        return found;
-    };
+    type Item = { id: number; level: number; parent: number | null };
+    const items = (id: number | null, level: number, parent: number | null): Item[] => (children.get(id) ?? []).map((child) => ({ id: child, level, parent }));
     const stack = items(null, 0, null).reverse();
     for (let item = stack.pop(); item; item = stack.pop()) {
-        const { id, group, level, parent } = item;
+        const { id, level, parent } = item;
         const index = boxes.length;
-        if (group) {
-            const figures = groupOf(measure, group);
-            boxes.push({ ...figures, key: `group ${id ?? 'top'}`, level, column, parent });
-            if (parent !== null) lines.push({ from: parent, to: index, calls: figures.calls, value: figures.total, marked: false, under: true, counted: false });
-            column++;
-            continue;
-        }
-        boxes.push({ ...figuresOf(wanted, id as number), key: String(id), level, column, parent });
-        boxOf.set(id as number, index);
-        const below = items(id, level + 1, index);
+        const run = opened.includes(`fold ${id}`) ? undefined : folds.get(id);
+        boxOf.set(id, index);
+        if (run) boxes.push({ ...BLANK, kind: 'fold', key: `fold ${id}`, folded: run, onPath: run.some((each) => wanted.path.includes(each)), level, column, parent });
+        else boxes.push({ ...figuresOf(wanted, id), below: moreOf(String(id), measure, hidden(id)), key: String(id), level, column, parent });
+        const below = items(run ? (run.at(-1) as number) : id, level + 1, index);
         if (below.length === 0) column++;
         for (let at = below.length - 1; at >= 0; at--) stack.push(below[at] as Item);
     }
-    for (const [id, from] of boxOf) {
+    const lines: Line[] = [];
+    const others: Line[] = [];
+    boxes.forEach((box, from) => {
+        const id = box.kind === 'fold' ? (box.folded.at(-1) as number) : (box.id as number);
         for (const link of fn(id).callees) {
             const to = link.other === null || link.other === id ? undefined : boxOf.get(link.other);
             if (to === undefined) continue;
-            lines.push({ from, to, calls: link.calls, value: link[measure], marked: onPathPair(wanted, id, link.other), under: boxes[to]?.parent === from, counted: true });
+            const under = boxes[to]?.parent === from;
+            const marked = onPathPair(wanted, id, link.other);
+            if (under || marked) lines.push({ from, to, calls: link.calls, value: link[measure], marked, under });
         }
-    }
-    full ||= parents.size >= MOST_FUNCTIONS && boxes.some((box) => box.kind === 'group');
-    return { boxes, ...limit(lines), full };
+        if (box.kind === 'function') others.push(...otherCallers(wanted, boxes, boxOf, from, parents.get(id) ?? null));
+    });
+    const top = moreOf(
+        'top',
+        measure,
+        hiddenTops().map((id) => ({ ...(fn(id).callers[0] as Link), other: id })),
+    );
+    full ||= parents.size >= MOST_FUNCTIONS && (top !== null || boxes.some((box) => box.below !== null));
+    return { boxes, lines, others, top, full };
 }
 
 export function around(wanted: Wanted, chosen: number): CallDrawing {
-    const { functions, measure, total, opened } = wanted;
+    const { functions, measure, opened } = wanted;
     const fn = functions[chosen] as Fn;
     const boxes: Box[] = [];
     const lines: Line[] = [];
 
     const side = (key: 'callers' | 'callees') => {
         const links = fn[key].filter((link) => link.other !== chosen);
-        const costly = links.filter((link) => link[measure] > 0 && link[measure] >= total * LEAST_SHARE);
+        const costly = links.filter((link) => link[measure] > 0 && link[measure] >= totalOf(fn, measure) * LEAST_SHARE);
         const shown = new Set(most(costly, FIRST_FUNCTIONS, (link) => link[measure]));
         for (const link of links) {
             const [from, to] = key === 'callers' ? [link.other, chosen] : [chosen, link.other];
@@ -225,35 +273,33 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
         { drawn: Link[]; behind: Link[] },
     ];
     const full = room <= 0 && callers.behind.length + callees.behind.length > 0;
-    const level = callers.drawn.length + callers.behind.length > 0 ? 1 : 0;
-    boxes.push({ ...figuresOf(wanted, chosen), key: String(chosen), level, column: 0, parent: null });
-    const add = (key: 'callers' | 'callees', { drawn, behind }: { drawn: Link[]; behind: Link[] }) => {
-        const above = key === 'callers';
-        const at = above ? 0 : level + 1;
+    const level = callers.drawn.length > 0 ? 1 : 0;
+    const above = moreOf('callers', measure, callers.behind);
+    const below = moreOf('callees', measure, callees.behind);
+    boxes.push({ ...figuresOf(wanted, chosen), above, below, key: String(chosen), level, column: 0, parent: null });
+    const boxOf = new Map([[chosen, 0]]);
+    const add = (key: 'callers' | 'callees', drawn: Link[]) => {
+        const over = key === 'callers';
         drawn.forEach((link, column) => {
             const index = boxes.length;
-            const place = { level: at, column, parent: above ? null : 0 };
-            if (link.other === null) {
-                boxes.push({ kind: 'top', key: 'top', id: null, name: '', self: 0, total: 0, calls: null, selfCalls: undefined, grouped: 0, onPath: false, marked: false, ...place });
-            } else boxes.push({ ...figuresOf(wanted, link.other), key: `${key} ${link.other}`, ...place });
+            const place = { level: over ? 0 : level + 1, column, parent: over ? null : 0 };
+            if (link.other === null) boxes.push({ ...BLANK, kind: 'top', key: 'top', ...place });
+            else {
+                boxes.push({ ...figuresOf(wanted, link.other), key: `${key} ${link.other}`, ...place });
+                if (!boxOf.has(link.other)) boxOf.set(link.other, index);
+            }
             lines.push({
-                from: above ? index : 0,
-                to: above ? 0 : index,
+                from: over ? index : 0,
+                to: over ? 0 : index,
                 calls: link.calls,
                 value: link[measure],
-                marked: above ? onPathPair(wanted, link.other, chosen) : onPathPair(wanted, chosen, link.other),
-                under: !above,
-                counted: true,
+                marked: over ? onPathPair(wanted, link.other, chosen) : onPathPair(wanted, chosen, link.other),
+                under: !over,
             });
         });
-        if (behind.length === 0) return;
-        const index = boxes.length;
-        const figures = groupOf(measure, behind);
-        boxes.push({ ...figures, key, level: at, column: drawn.length, parent: above ? null : 0 });
-        lines.push({ from: above ? index : 0, to: above ? 0 : index, calls: figures.calls, value: figures.total, marked: false, under: !above, counted: false });
     };
-    add('callers', callers);
-    add('callees', callees);
-    if (level === 1) (boxes[0] as Box).parent = boxes.findIndex((box) => box.level === 0);
-    return { boxes, ...limit(lines), full };
+    add('callers', callers.drawn);
+    add('callees', callees.drawn);
+    const others = boxes.flatMap((box, index) => (box.parent === 0 && box.id !== null ? otherCallers(wanted, boxes, boxOf, index, chosen) : []));
+    return { boxes, lines, others, top: null, full };
 }

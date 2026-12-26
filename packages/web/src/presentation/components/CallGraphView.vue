@@ -113,12 +113,12 @@ function choose(id: number): void {
                 :drawing="data.drawing"
                 :chosen="data.chosen?.id ?? null"
                 :measure="data.measure"
+                :total="data.total"
                 :sampled="data.summary.sampled"
                 :full="data.drawing.full"
                 @choose="choose"
                 @open="open"
             />
-            <NoteLine v-if="data.drawing.leftOut > 0">{{ t('graph.leftOut', { count: count(data.drawing.leftOut) }, data.drawing.leftOut) }}</NoteLine>
             <div role="status">
                 <NoteLine v-if="data.drawing.full" warning>{{ t('graph.full') }}</NoteLine>
             </div>

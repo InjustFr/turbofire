@@ -107,6 +107,18 @@ describe('the figures of the page', () => {
         expect(callers('call', 'desc')).toEqual([1, 2, 3]);
     });
 
+    it('pick the script, the slowest function, its caller and the largest self times, in call order', () => {
+        const functions = Array.from({ length: 30 }, (_, index) => [index === 0 ? 'include /a.php' : `f${index}`, '/a.php', index + 1]);
+        const selves = functions.map((_, index) => (index === 29 ? 500 : index >= 10 && index < 20 ? index : 1));
+        const nodes = selves.map((self, index) => [index === 29 ? 25 : index === 0 ? -1 : 0, index, 1, self, 0, 0]);
+        const loaded = load(traced(functions, nodes, selves.reduce((total, self) => total + self, 0)));
+        const names = (sort: 'call' | 'selfTime') => overview(loaded, sort, 'desc', 0.005).table.rows.map((row) => row.name);
+        expect(names('call')).toEqual(['a.php', 'f13', 'f14', 'f15', 'f16', 'f17', 'f18', 'f19', 'f25', 'f29']);
+        expect(names('selfTime').slice(0, 3)).toEqual(['f29', 'f19', 'f18']);
+        expect(overview(loaded, 'call', 'desc', 0.005).table.total).toBe(30);
+        expect(detail(loaded, 29, ORDER, ORDER)?.block).not.toBeNull();
+    });
+
     it('draw no graph without a call or without time', () => {
         for (const text of [traced([['f', '/a.php', 1]], [[-1, 0, 1, 0, 0, 0]], 0), traced([], [], 0)]) {
             expect(overview(load(text), 'call', 'asc', 0.005).flame).toBeNull();

@@ -150,9 +150,16 @@ export interface FlamePage extends Graphed {
 
 export type CallSortKey = 'call' | 'caller' | 'name' | 'calls' | 'value';
 
+export interface More {
+    key: string;
+    count: number;
+    calls: number | null;
+    value: number;
+}
+
 export interface Box {
     key: string;
-    kind: 'function' | 'group' | 'top';
+    kind: 'function' | 'fold' | 'top';
     id: number | null;
     name: string;
     level: number;
@@ -162,9 +169,12 @@ export interface Box {
     total: number;
     calls: number | null;
     selfCalls: number | null | undefined;
-    grouped: number;
+    others: number;
     onPath: boolean;
     marked: boolean;
+    above: More | null;
+    below: More | null;
+    folded: number[];
 }
 
 export interface Line {
@@ -174,13 +184,13 @@ export interface Line {
     value: number;
     marked: boolean;
     under: boolean;
-    counted: boolean;
 }
 
 export interface CallDrawing {
     boxes: Box[];
     lines: Line[];
-    leftOut: number;
+    others: Line[];
+    top: More | null;
     full: boolean;
 }
 
@@ -218,6 +228,7 @@ export interface Detail {
     slowest: boolean;
     stack: Named[];
     severalPaths: boolean;
+    block: number | null;
     callers: Page<Related | (Omit<Related, 'id'> & { id: null })>;
     callees: Page<Related>;
 }
@@ -240,6 +251,7 @@ export interface Difference {
     lineAfter: number | null;
     groupedBefore: number;
     groupedAfter: number;
+    twin: boolean;
     calls: Figure;
     selfTime: Figure;
     totalTime: Figure;
@@ -295,6 +307,8 @@ export interface ComparisonSummary {
 export interface CallerDifference {
     id: number | null;
     name: string | null;
+    file: string | null;
+    twin: boolean;
     status: Status;
     calls: Figure;
     totalTime: Figure;
