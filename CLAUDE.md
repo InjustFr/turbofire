@@ -6,6 +6,7 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 - `extension/turbofire.c`: PHP hooks, request detection, JSON.
 - `verification/`: proofs, accuracy, container journeys. `bench/`: overhead.
 - `packages/profile` (`@turbofire/profile`): checks a profile and derives its figures, for every TypeScript tool. Node 22.13 or later, or 24; `make ts` runs its lint, types and tests.
+- `packages/cli` (`@turbofire/cli`): the `turbofire run` and `turbofire report` commands, run from source without a build. `make test-run` runs `run` against the real extension.
 
 ## Rules
 

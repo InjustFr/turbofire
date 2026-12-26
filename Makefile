@@ -7,7 +7,7 @@ WORKER_IMAGE ?= dunglas/frankenphp:1-php8.5
 PHP_IMAGE ?= php:8.5-cli
 SANDBOX := docker run --rm --network none --user 0 --entrypoint bash -v $(CURDIR)/extension:/source:ro -v $(CURDIR)/verification/docker:/verify:ro
 
-.PHONY: extension test-extension accuracy prove bench worker test-image rules ts qa release
+.PHONY: extension test-extension accuracy prove bench worker test-image rules ts test-run qa release
 
 extension:
 	cd extension && { [ -f Makefile ] || { phpize && ./configure --enable-turbofire; }; } >/dev/null
@@ -42,7 +42,11 @@ ts:
 	npm run typecheck
 	npm test
 
-qa: rules ts test-extension
+test-run: extension
+	npm ci --no-audit --no-fund
+	npm run test:run
+
+qa: rules ts test-run test-extension
 	$(MAKE) -j3 accuracy prove worker
 
 release:
