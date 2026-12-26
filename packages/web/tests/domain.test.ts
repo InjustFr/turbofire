@@ -120,9 +120,6 @@ describe('the flame graph', () => {
     it('draws at most 200 levels and 5,000 blocks', () => {
         const chain = tree(Array.from({ length: 300 }, (_, index) => [index - 1, index, 100]));
         expect(draw(chain, 100, 0.005)).toMatchObject({ levels: 300, drawn: 200, capped: 100 });
-        const paths = merge(chain);
-        const { chain: kept } = unfold(paths, paths.time, 100, 0.005, 299);
-        expect(flame(paths, { values: paths.time, total: 100, least: 0.005, keep: kept }).blocks).toHaveLength(300);
         const wide = tree(Array.from({ length: 6000 }, (_, index) => [index < 100 ? index - 1 : (index % 100) + Math.max(0, index - 200), index, 1]));
         expect(draw(wide, 1, 0).blocks.length).toBeLessThanOrEqual(5000);
     });
@@ -139,6 +136,25 @@ describe('the flame graph', () => {
         expect(rows(paths, folded, 30)).toBe(12);
     });
 
+    it('draws past 200 levels only the rows of the slowest function that the fold leaves, however deep', () => {
+        for (const length of [10_000, 1_000_000]) {
+            const paths = merge({
+                parents: Int32Array.from({ length }, (_, index) => index - 1),
+                rows: Int32Array.from({ length }, (_, index) => Number(index === length - 1)),
+                times: new Float64Array(length).fill(100),
+                memory: new Float64Array(length),
+                calls: null,
+            });
+            const started = Date.now();
+            const { chain, folded } = unfold(paths, paths.time, 100, 0.005, 1);
+            const { blocks, drawn, capped } = flame(paths, { values: paths.time, total: 100, least: 0.005, keep: chain, folded });
+            expect(Date.now() - started).toBeLessThan(2000);
+            expect(blocks.length).toBeLessThanOrEqual(212);
+            expect([drawn, blocks.at(-1)?.id, blocks.at(-1)?.parent]).toEqual([length, 1, blocks.length - 2]);
+            expect(capped).toBe(length - blocks.length);
+        }
+    }, 60_000);
+
     it('folds the middle of the path when branches leave it at every level', () => {
         const branches = Array.from({ length: 19 }, (_, index): [number, number, number] => [index, 100 + index, 50]);
         const paths = deep(20, branches);
@@ -151,6 +167,9 @@ describe('the flame graph', () => {
         const paths = merge(tree([[-1, 0, 1000], [0, 1, 1], [-1, 2, 1], [2, 1, 1]]));
         expect(unfold(paths, paths.time, 1000, 0.5, 0)).toMatchObject({ chain: [], folded: [], level: 1, spread: null });
         expect(unfold(paths, paths.time, 1000, 0.005, 1)).toMatchObject({ chain: [0, 1], spread: 2 });
+        const twice = tree([...Array.from({ length: 19 }, (_, index): [number, number, number] => [index - 1, index, 200]), [18, 99, 200], [13, 99, 100]]);
+        const both = merge(twice);
+        expect(unfold(both, both.time, 200, 0.005, 99).level).toBe(20);
     });
 
     it('computes a million nodes in under 2 s, then redraws, zooms and folds in under 1 s', () => {
@@ -211,6 +230,29 @@ describe('the call graph', () => {
         const opened = callGraph({ ...wanted, functions, opened: ['0'] });
         expect([opened.boxes.length, opened.boxes.at(-1)?.grouped]).toEqual([23, 11]);
         expect(callGraph({ ...wanted, functions, opened: ['0', '0'] }).boxes).toHaveLength(33);
+    });
+
+    it('places a function under any drawn caller before it draws a cheap one', () => {
+        const functions = program(
+            [[null, 0, 1000], [0, 1, 2], [1, 2, 2], [0, 3, 500], [3, 2, 400]],
+            [1000, 2, 402, 500],
+        );
+        const { boxes } = callGraph({ ...wanted, functions });
+        expect(names(boxes)).toEqual(['f0', 'f3', 'f2', '+1']);
+    });
+
+    it('never removes a drawn function around a chosen one when a group is opened', () => {
+        const callees = Array.from({ length: 420 }, (_, index): [number, number, number] => [0, index + 1, index / 1000]);
+        const functions = program([[null, 0, 1000], ...callees], [1000, ...callees.map((call) => call[2])]);
+        let before: number[] = [];
+        for (let times = 0; times <= 20; times++) {
+            const shown = around({ ...wanted, functions, opened: new Array<string>(times).fill('callees') }, 0);
+            const ids = shown.boxes.flatMap((box) => (box.kind === 'function' ? [box.id as number] : []));
+            expect(ids).toEqual(expect.arrayContaining(before));
+            expect(shown.full).toBe(times >= 15);
+            before = ids;
+        }
+        expect(before).toHaveLength(299);
     });
 
     it('draws a loop once, counts calls to itself, and bounds functions and lines', () => {

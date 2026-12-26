@@ -41,14 +41,24 @@ watch(
 );
 
 const collapsed = computed(() => !props.zoomable && !expanded.value);
+const ranges = computed(() => {
+    if (collapsed.value) return props.flame.folded;
+    const gaps: [number, number][] = [];
+    let next = 0;
+    for (const { level } of props.flame.blocks) {
+        if (level > next) gaps.push([next, level - 1]);
+        next = level + 1;
+    }
+    return gaps;
+});
 const rows = computed(() => {
-    const { folded, drawn } = props.flame;
+    const { drawn } = props.flame;
     const tops = new Map<number, number>();
     const folds: { row: number; count: number }[] = [];
     const most = collapsed.value ? FIRST_LEVELS : Infinity;
     let used = 0;
     for (let level = 0; level < drawn && used < most; level++) {
-        const range = collapsed.value ? folded.find(([from]) => from === level) : undefined;
+        const range = ranges.value.find(([from]) => from === level);
         if (range) {
             folds.push({ row: used++, count: range[1] - range[0] + 1 });
             level = range[1];
@@ -97,7 +107,7 @@ function focusBlock(index: number): void {
     graph.value?.querySelector<HTMLElement>(`[data-block="${index}"]`)?.focus();
 }
 
-const isFolded = (level: number): boolean => collapsed.value && props.flame.folded.some(([from, to]) => level >= from && level <= to);
+const isFolded = (level: number): boolean => ranges.value.some(([from, to]) => level >= from && level <= to);
 
 function below(index: number): number {
     const { blocks } = props.flame;
@@ -147,6 +157,7 @@ async function move(event: KeyboardEvent): Promise<void> {
                 <button
                     v-for="{ block, index } in shown"
                     :key="index"
+                    v-memo="[block, index === current, rows, flame, total]"
                     type="button"
                     class="flame__block"
                     :class="{
@@ -155,7 +166,7 @@ async function move(event: KeyboardEvent): Promise<void> {
                         'flame__block--kept': block.kept,
                         'flame__block--match': block.match,
                     }"
-                    :style="{ left: `${block.start * 100}%`, width: `${block.width * 100}%`, top: `${(rows.tops.get(block.level) ?? 0) * 1.75}rem` }"
+                    :style="{ left: block.kept ? `min(${block.start * 100}%, calc(100% - 1.5rem))` : `${block.start * 100}%`, width: `${block.width * 100}%`, top: `${(rows.tops.get(block.level) ?? 0) * 1.75}rem` }"
                     :tabindex="index === current ? 0 : -1"
                     :data-block="index"
                     :aria-label="label(block)"
@@ -189,7 +200,7 @@ async function move(event: KeyboardEvent): Promise<void> {
             <template v-if="flame.levels > FIRST_LEVELS">
                 <span>{{ t('flame.levels', { count: count(flame.levels) }, flame.levels) }}</span>
                 <span v-if="collapsed && flame.drawn > FIRST_LEVELS && flame.folded.length === 0">{{ t('flame.first', { count: rows.used }) }}</span>
-                <i18n-t v-if="markedName !== undefined && flame.hotLevel !== null" keypath="flame.appears" scope="global" tag="span">
+                <i18n-t v-if="markedName !== undefined && flame.hotLevel !== null" :keypath="flame.blocks.some((block) => block.kept) ? 'flame.heaviest' : 'flame.appears'" scope="global" tag="span">
                     <template #name><FullName :text="markedName" :most="48" /></template>
                     <template #level>{{ count(flame.hotLevel) }}</template>
                 </i18n-t>

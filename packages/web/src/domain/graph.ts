@@ -77,19 +77,21 @@ export function callGraph(wanted: Wanted): CallDrawing {
     const fn = (id: number): Fn => functions[id] as Fn;
     let full = false;
 
+    const drawnCaller = (id: number): number | null =>
+        fn(id).callers.find((link) => link.other !== null && link.other !== id && parents.has(link.other))?.other ?? null;
+    const place = (id: number, up: number | null): void => {
+        if (parents.size >= MOST_FUNCTIONS) full = true;
+        else parents.set(id, up !== null && parents.has(up) ? up : null);
+    };
     const connect = (id: number): void => {
-        const chain: [number, number | null][] = [];
-        for (let at = id; !parents.has(at); ) {
-            const drawn = fn(at).callers.find((link) => link.other !== null && link.other < at && parents.has(link.other));
-            const up = drawn ? drawn.other : (fn(at).callers[0]?.other ?? null);
-            chain.push([at, up === at ? null : up]);
-            if (drawn || up === null || up >= at) break;
-            at = up;
+        const chain = new Map<number, number | null>();
+        for (let at: number | null = id; at !== null && !parents.has(at) && !chain.has(at); ) {
+            const drawn = drawnCaller(at);
+            const up: number | null = drawn ?? fn(at).callers[0]?.other ?? null;
+            chain.set(at, up);
+            at = drawn === null ? up : null;
         }
-        for (const [at, up] of chain.reverse()) {
-            if (parents.size >= MOST_FUNCTIONS) full = true;
-            else parents.set(at, up !== null && parents.has(up) ? up : null);
-        }
+        for (const [at, up] of [...chain].reverse()) place(at, up);
     };
 
     if (entry !== null) parents.set(entry, null);
@@ -102,7 +104,18 @@ export function callGraph(wanted: Wanted): CallDrawing {
         const own = totalOf(fn(id), measure);
         if (own > 0 && own >= total * LEAST_SHARE && fn(id).callers.length > 0) costly.push(id);
     }
-    for (const id of most(costly, FIRST_FUNCTIONS, (each) => totalOf(fn(each), measure)).sort((a, b) => a - b)) connect(id);
+    let pending = most(costly, FIRST_FUNCTIONS, (each) => totalOf(fn(each), measure)).sort((a, b) => a - b);
+    while (pending.length > 0) {
+        const waiting = pending.filter((id) => {
+            if (parents.has(id)) return false;
+            const up = drawnCaller(id);
+            if (up === null) return true;
+            place(id, up);
+            return false;
+        });
+        if (waiting.length === pending.length) connect(waiting.shift() as number);
+        pending = waiting;
+    }
 
     const isTop = (id: number): boolean => fn(id).callers[0]?.other === null;
     const hiddenTops = (): number[] => {
@@ -176,6 +189,7 @@ export function callGraph(wanted: Wanted): CallDrawing {
             lines.push({ from, to, calls: link.calls, value: link[measure], marked: onPathPair(wanted, id, link.other), under: boxes[to]?.parent === from, counted: true });
         }
     }
+    full ||= parents.size >= MOST_FUNCTIONS && boxes.some((box) => box.kind === 'group');
     return { boxes, ...limit(lines), full };
 }
 
@@ -184,34 +198,33 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
     const fn = functions[chosen] as Fn;
     const boxes: Box[] = [];
     const lines: Line[] = [];
-    let room = MOST_FUNCTIONS - 1;
-    let full = false;
 
     const side = (key: 'callers' | 'callees') => {
         const links = fn[key].filter((link) => link.other !== chosen);
         const costly = links.filter((link) => link[measure] > 0 && link[measure] >= total * LEAST_SHARE);
         const shown = new Set(most(costly, FIRST_FUNCTIONS, (link) => link[measure]));
-        for (const each of opened) {
-            if (each !== key) continue;
-            const behind = links.filter((link) => !shown.has(link));
-            for (const link of most(behind, OPENED, (entry) => entry[measure])) shown.add(link);
-        }
         for (const link of links) {
             const [from, to] = key === 'callers' ? [link.other, chosen] : [chosen, link.other];
             if (onPathPair(wanted, from, to)) shown.add(link);
         }
-        let drawn = links.filter((link) => shown.has(link));
-        if (drawn.length > room) {
-            drawn = drawn.slice(0, room);
-            full = true;
-        }
-        room -= drawn.length;
-        const kept = new Set(drawn);
-        return { drawn, behind: links.filter((link) => !kept.has(link)) };
+        return { key, links, shown };
     };
-
-    const callers = side('callers');
-    const callees = side('callees');
+    const sides = [side('callers'), side('callees')] as const;
+    let room = MOST_FUNCTIONS - 1 - sides[0].shown.size - sides[1].shown.size;
+    for (const key of opened) {
+        const each = sides.find((found) => found.key === key);
+        if (!each || room <= 0) continue;
+        const behind = each.links.filter((link) => !each.shown.has(link));
+        for (const link of most(behind, Math.min(OPENED, room), (entry) => entry[measure])) {
+            each.shown.add(link);
+            room--;
+        }
+    }
+    const [callers, callees] = sides.map(({ links, shown }) => ({ drawn: links.filter((link) => shown.has(link)), behind: links.filter((link) => !shown.has(link)) })) as [
+        { drawn: Link[]; behind: Link[] },
+        { drawn: Link[]; behind: Link[] },
+    ];
+    const full = room <= 0 && callers.behind.length + callees.behind.length > 0;
     const level = callers.drawn.length + callers.behind.length > 0 ? 1 : 0;
     boxes.push({ ...figuresOf(wanted, chosen), key: String(chosen), level, column: 0, parent: null });
     const add = (key: 'callers' | 'callees', { drawn, behind }: { drawn: Link[]; behind: Link[] }) => {

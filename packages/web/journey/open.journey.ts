@@ -51,6 +51,28 @@ function deep(levels: number, deepest = 1): string {
     });
 }
 
+const namespaced = 'App\\Infrastructure\\Persistence\\';
+const longNames = JSON.stringify({
+    format: 'turbofire/1',
+    runtime: 'php',
+    runtimeVersion: '8.5.0',
+    mode: 'trace',
+    createdAt: 1,
+    label: 'long.php',
+    time: 2,
+    peakMemory: 0,
+    droppedCalls: 0,
+    outside: [0, 0, 0],
+    functions: [
+        [`${namespaced}OrderRepository::findAllMatchingCriteriaWithTranslations`, '/long.php', 1],
+        [`${namespaced}Layer::handleTheRequestThroughMiddlewarePipelineNumberOne`, '/long.php', 2],
+    ],
+    nodes: [
+        [-1, 0, 1, 1, 0, 0],
+        [0, 1, 1, 1, 0, 0],
+    ],
+});
+
 let server: ChildProcess;
 let address = '';
 let before = '';
@@ -67,6 +89,7 @@ test.beforeAll(async () => {
     writeFileSync(join(profiles, 'slow-deep.json'), deep(30, 1000));
     writeFileSync(join(profiles, 'broken.json'), '{"format":"turbofire/1","runtime":"php","mode":"trace",');
     writeFileSync(join(profiles, 'deep.json'), deep(20));
+    writeFileSync(join(profiles, 'long.json'), longNames);
     server = spawn(bin, ['open', before]);
     address = await new Promise((done, failed) => {
         let output = '';
@@ -307,11 +330,19 @@ test('the call graph and the flame graph page with the keyboard only', async ({ 
     await expect(page).toHaveURL(/measure=memory/);
 });
 
+test('the call graph stays one tab stop with long names', async ({ page }) => {
+    await view(page, 'calls', 'long.json');
+    const graph = page.getByRole('region', { name: 'Call graph' });
+    await graph.locator('button[data-box="0"]').focus();
+    await page.keyboard.press('Tab');
+    await expect(graph.locator('.calls__graph :focus')).toHaveCount(0);
+});
+
 test('the slowest function of a deep profile is on the overview, across the folded levels', async ({ page }) => {
     await view(page, 'overview', 'slow-deep.json');
     await expect(block(page, 'level29')).toBeVisible();
     await expect(page.getByText('19 levels folded')).toBeVisible();
-    await expect(page.getByText(/first appears at level 30/)).toBeVisible();
+    await expect(page.getByText(/The most expensive block of level29 is at level 30/)).toBeVisible();
     await block(page, 'level0').focus();
     await page.keyboard.press('ArrowDown');
     await expect(block(page, 'level20')).toBeFocused();

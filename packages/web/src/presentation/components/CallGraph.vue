@@ -3,16 +3,16 @@ import { Flame, FolderPlus, MemoryStick } from '@lucide/vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Box, CallDrawing, Line, Measure } from '../../domain/model.ts';
-import { keepEnd } from '../../domain/format.ts';
+import { keepEnd, segments } from '../../domain/format.ts';
 import { useFormat } from '../useFormat.ts';
 
 const WIDTH = 15;
-const HEIGHT = 6.5;
+const HEIGHT = 8.75;
 const APART = 1;
 const BETWEEN = 1.5;
 const LABEL = 1.25;
 
-const props = defineProps<{ drawing: CallDrawing; chosen: number | null; measure: Measure; sampled: boolean }>();
+const props = defineProps<{ drawing: CallDrawing; chosen: number | null; measure: Measure; sampled: boolean; full: boolean }>();
 const emit = defineEmits<{ choose: [id: number]; open: [key: string] }>();
 const { t } = useI18n();
 const { count, figure } = useFormat();
@@ -55,20 +55,18 @@ const layout = computed(() => {
         y += HEIGHT;
     }
     const place = boxes.map((box) => ({ x: box.column * (WIDTH + APART), y: tops[box.level] ?? 0 }));
-    const labels: { key: string; x: number; y: number; text: string; full: string; marked: boolean }[] = [];
+    const labels: { key: string; x: number; y: number; figures: string; from: string | null; marked: boolean }[] = [];
     const middles = new Map<Line, { x: number; y: number }>();
     boxes.forEach((_, index) => {
         const { x, y: top } = place[index] ?? { x: 0, y: 0 };
         above[index]?.forEach((line, at) => {
             const y = top - ((above[index]?.length ?? 0) - at) * LABEL - 0.25;
-            const source = boxes[line.from];
-            const text = line.under ? figures(line) : t('graph.from', { name: keepEnd(nameOf(source), 20), figures: figures(line) });
-            const full = line.under ? figures(line) : t('graph.from', { name: nameOf(source), figures: figures(line) });
-            labels.push({ key: `${line.from} ${line.to}`, x, y, text, full, marked: line.marked });
+            const from = line.under ? null : nameOf(boxes[line.from]);
+            labels.push({ key: `${line.from} ${line.to}`, x, y, figures: figures(line), from, marked: line.marked });
             if (!line.under) middles.set(line, { x, y: y + LABEL / 2 });
         });
         beneath[index]?.forEach((line, at) => {
-            labels.push({ key: `${line.from} ${line.to}`, x, y: top + HEIGHT + 0.25 + at * LABEL, text: figures(line), full: figures(line), marked: line.marked });
+            labels.push({ key: `${line.from} ${line.to}`, x, y: top + HEIGHT + 0.25 + at * LABEL, figures: figures(line), from: null, marked: line.marked });
         });
     });
     const paths = lines.map((line) => {
@@ -98,15 +96,19 @@ const incoming = computed(() => {
     return found;
 });
 
+const groupTitle = (box: Box): string => t(box.key === 'callers' ? 'graph.callers' : 'graph.group', { count: count(box.grouped) }, box.grouped);
+
+function groupCalls(box: Box): string {
+    if (box.calls === null) return t('graph.unknownCalls');
+    if (box.key !== 'callers') return t('graph.groupCalls', { count: count(box.calls) }, box.calls);
+    return t('graph.callerCalls', { count: count(box.calls), name: nameOf(props.drawing.boxes[0]) }, box.calls);
+}
+
 function label(box: Box, index: number): string {
     if (box.kind === 'top') return [t('graph.outside'), ...outgoing(index)].join(', ');
     if (box.kind === 'group') {
-        return [
-            t('graph.group', { count: count(box.grouped) }, box.grouped),
-            box.calls === null ? t('graph.unknownCalls') : t('graph.groupCalls', { count: count(box.calls) }, box.calls),
-            value(box.total),
-            t('graph.openGroup'),
-        ].join(', ');
+        const owner = box.key === 'callers' ? '' : t('graph.groupOf', { name: box.parent === null ? t('graph.outside') : nameOf(props.drawing.boxes[box.parent]) });
+        return [groupTitle(box), owner, groupCalls(box), value(box.total), t(props.full ? 'graph.groupFull' : 'graph.openGroup')].filter(Boolean).join(', ');
     }
     return [
         box.name,
@@ -159,6 +161,7 @@ let seen = props.chosen;
 watch(
     () => props.drawing,
     async (now, before) => {
+        read.value = '';
         const target = props.chosen ?? seen;
         const moved = props.chosen !== seen;
         seen = props.chosen;
@@ -178,6 +181,7 @@ watch(
 
 function choose(box: Box): void {
     if (box.kind === 'group') {
+        if (props.full) return;
         opening = true;
         emit('open', box.key.replace('group ', ''));
     } else if (box.id !== null && box.id !== props.chosen) emit('choose', box.id);
@@ -226,10 +230,17 @@ function move(event: KeyboardEvent): void {
                     class="calls__label"
                     :class="{ 'calls__label--marked': each.marked }"
                     :style="{ left: `${each.x}rem`, top: `${each.y}rem`, width: `${WIDTH}rem` }"
-                    :title="each.full"
+                    :title="each.from === null ? each.figures : `${each.figures} ${t('graph.from')} ${each.from}`"
                     aria-hidden="true"
-                    ><span class="calls__text">{{ each.text }}</span></span
                 >
+                    <span class="calls__text">
+                        <span class="calls__figures">{{ each.figures }}</span>
+                        <template v-if="each.from !== null">
+                            <span>{{ t('graph.from') }}</span>
+                            <span class="calls__source"><span v-for="(part, at) in segments(each.from).reverse()" :key="at" class="calls__part">{{ part }}</span></span>
+                        </template>
+                    </span>
+                </span>
                 <button
                     v-for="(box, index) in drawing.boxes"
                     :key="box.key"
@@ -242,18 +253,22 @@ function move(event: KeyboardEvent): void {
                     :aria-label="label(box, index)"
                     :aria-current="chosen !== null && box.id === chosen ? 'true' : undefined"
                     :title="box.kind === 'function' ? box.name : undefined"
+                    :aria-disabled="box.kind === 'group' && full ? 'true' : undefined"
                     @focus="focused(box, index)"
                     @mouseenter="read = label(box, index)"
                     @click="choose(box)"
                 >
                     <template v-if="box.kind === 'group'">
-                        <span class="calls__name"><FolderPlus class="calls__icon" aria-hidden="true" />{{ t('graph.group', { count: count(box.grouped) }, box.grouped) }}</span>
-                        <span>{{ box.calls === null ? t('graph.unknownCalls') : t('graph.groupCalls', { count: count(box.calls) }, box.calls) }}</span>
+                        <span class="calls__mark"><FolderPlus class="calls__icon" aria-hidden="true" />{{ groupTitle(box) }}</span>
+                        <span>{{ groupCalls(box) }}</span>
                         <span>{{ value(box.total) }}</span>
+                        <span v-if="full">{{ t('graph.groupFull') }}</span>
                     </template>
                     <span v-else-if="box.kind === 'top'" class="calls__name">{{ t('graph.outside') }}</span>
                     <template v-else>
-                        <span class="calls__name">{{ keepEnd(box.name, 28) }}</span>
+                        <span class="calls__name">
+                            <span><template v-for="(part, at) in segments(keepEnd(box.name, 52))" :key="at"><wbr v-if="at > 0" />{{ part }}</template></span>
+                        </span>
                         <span v-if="box.marked" class="calls__mark">
                             <component :is="measure === 'time' ? Flame : MemoryStick" class="calls__icon" aria-hidden="true" />{{
                                 t(measure === 'time' ? 'graph.slowest' : 'graph.mostMemory')
@@ -267,7 +282,7 @@ function move(event: KeyboardEvent): void {
                 </button>
             </div>
         </div>
-        <p class="calls__read">{{ read || t('graph.hint') }}</p>
+        <p class="calls__read">{{ read || t(chosen === null ? 'graph.hint' : 'graph.hintAround') }}</p>
     </section>
 </template>
 
@@ -330,9 +345,29 @@ function move(event: KeyboardEvent): void {
 }
 
 .calls__text {
-    overflow: hidden;
+    display: flex;
+    gap: var(--space-4);
+    min-width: 0;
     padding-inline: var(--space-4);
     background: var(--panel);
+}
+
+.calls__figures {
+    flex: none;
+}
+
+.calls__source {
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+    height: 1.25rem;
+    overflow: hidden;
+}
+
+.calls__part {
+    overflow: hidden;
     text-overflow: ellipsis;
 }
 
@@ -385,6 +420,10 @@ function move(event: KeyboardEvent): void {
     box-shadow: 0 0 0 var(--space-2) var(--blue);
 }
 
+.calls__box[aria-disabled='true'] {
+    cursor: default;
+}
+
 .calls__box--group,
 .calls__box--top {
     border-style: dashed;
@@ -395,9 +434,12 @@ function move(event: KeyboardEvent): void {
 .calls__name {
     display: flex;
     flex: none;
-    overflow-x: auto;
-    gap: var(--space-4);
-    align-items: center;
+    flex-direction: column;
+    justify-content: flex-end;
+    max-height: 2.25rem;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
     font-weight: 600;
 }
 

@@ -1,7 +1,7 @@
 import { chainTo, childrenOf, flame, within, type Paths } from '../domain/flame.ts';
 import { around, callGraph } from '../domain/graph.ts';
 import type { CallRow, CallSortKey, CallsPage, Direction, Fn, Link, Measure, PathRow, PathSortKey, FlamePage } from '../domain/model.ts';
-import { named } from '../domain/sentence.ts';
+import { named, totalOf } from '../domain/sentence.ts';
 import { path } from '../domain/stack.ts';
 import { matcher, order, page } from '../domain/table.ts';
 import { inflatedNames, namesOf, pathsOf, type Loaded } from './store.ts';
@@ -35,8 +35,9 @@ function keep(loaded: Loaded): Kept {
 function facts(loaded: Loaded, measure: Measure) {
     const { summary, slowest, hungriest } = loaded;
     const total = measure === 'time' ? summary.time : summary.memory;
-    const marked = total === 0 ? null : measure === 'time' ? slowest : hungriest;
-    return { summary, inflated: inflatedNames(loaded), measure, total, marked };
+    const drawable = loaded.functions.some((fn) => totalOf(fn, measure) > 0);
+    const marked = !drawable ? null : measure === 'time' ? slowest : hungriest;
+    return { drawable, facts: { summary, inflated: inflatedNames(loaded), measure, total, marked } };
 }
 
 function markedPath(loaded: Loaded, measure: Measure, marked: number | null): number[] {
@@ -125,10 +126,10 @@ export interface CallsWanted {
 export function callsPage(loaded: Loaded, { measure, fn, opened, sort, dir, page: wanted }: CallsWanted): CallsPage | null {
     const { functions, entry } = loaded;
     if (fn !== null && !functions[fn]) return null;
-    const known = facts(loaded, measure);
+    const { drawable, facts: known } = facts(loaded, measure);
     const { total, marked } = known;
     const chosen = fn === null ? null : named(functions, fn);
-    if (total === 0 || functions.length === 0) return { ...known, chosen, drawing: null, rows: page<CallRow>([], 1) };
+    if (!drawable) return { ...known, chosen, drawing: null, rows: page<CallRow>([], 1) };
     const graph = { functions, measure, total, marked, path: markedPath(loaded, measure, marked), entry, opened };
     const drawing = fn === null ? callGraph(graph) : around(graph, fn);
     return { ...known, chosen, drawing, rows: callRows(loaded, measure, fn, sort, dir, wanted) };
@@ -162,10 +163,10 @@ export interface FlameWanted {
 
 export function flamePage(loaded: Loaded, { measure, zoom, find, group, sort, dir, page: wanted, least }: FlameWanted): FlamePage {
     const { functions } = loaded;
-    const known = facts(loaded, measure);
+    const { drawable, facts: known } = facts(loaded, measure);
     const { total, marked } = known;
     const empty = { ...known, flame: null, zoom: null, callers: [], skipped: 0, rows: page<PathRow>([], 1), found: null };
-    if (total === 0 || functions.length === 0) return empty;
+    if (!drawable) return empty;
 
     const paths = pathsOf(loaded);
     const values = paths[measure];
@@ -214,6 +215,7 @@ export function flamePage(loaded: Loaded, { measure, zoom, find, group, sort, di
     const key = (index: number): number | string | null => {
         const each = listed[index] as number;
         if (sort === 'name') return (functions[idOf(each)] as Fn).name.toLowerCase();
+        if (sort === 'caller') return paths.above[each] === -1 ? null : (functions[idOf(paths.above[each] as number)] as Fn).name.toLowerCase();
         if (sort === 'calls') return paths.calls?.[each] ?? null;
         if (sort === 'self') return selves[each] as number;
         return sort === 'call' ? index : (values[each] as number);

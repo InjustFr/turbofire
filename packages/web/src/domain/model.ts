@@ -127,7 +127,7 @@ export interface Graphed {
     total: number;
 }
 
-export type PathSortKey = 'call' | 'name' | 'calls' | 'total' | 'self' | 'share';
+export type PathSortKey = 'call' | 'name' | 'caller' | 'calls' | 'total' | 'self' | 'share';
 
 export interface PathRow {
     path: number;

@@ -19,7 +19,7 @@ import MeasureSwitch from './MeasureSwitch.vue';
 import PagerBar from './PagerBar.vue';
 import WarningNotes from './WarningNotes.vue';
 
-const SORTS: PathSortKey[] = ['call', 'name', 'calls', 'total', 'self', 'share'];
+const SORTS: PathSortKey[] = ['call', 'name', 'caller', 'calls', 'total', 'self', 'share'];
 
 const { t } = useI18n();
 const { count, figure, share } = useFormat();
@@ -76,11 +76,28 @@ function out(): void {
 }
 
 const list = ref<HTMLElement>();
-async function narrowed(under: number): Promise<void> {
+let waiting = false;
+const focusList = (): void => (list.value?.querySelector<HTMLElement>('.table') ?? list.value)?.focus();
+async function listed(under: number | null): Promise<void> {
     group.value = under;
     void address.change({ blocks: null }, true);
     await nextTick();
-    list.value?.querySelector<HTMLElement>('.table')?.focus();
+    waiting = loading.value;
+    if (!waiting) focusList();
+}
+watch(loading, async (busy) => {
+    if (busy || !waiting) return;
+    waiting = false;
+    await nextTick();
+    focusList();
+});
+
+const trail = ref<HTMLElement>();
+async function unfoldCallers(): Promise<void> {
+    const first = callers.value.head.length;
+    unfolded.value = true;
+    await nextTick();
+    trail.value?.querySelectorAll<HTMLElement>('.zoomed__caller')[first]?.focus();
 }
 
 const search = ref(find.value);
@@ -106,7 +123,7 @@ const columns = computed<Column[]>(() => {
     const estimated = (label: string): string => (sampled ? t('table.estimated', { label }) : label);
     return [
         { key: 'name', label: t('table.name'), sortable: true },
-        ...(find.value !== '' && group.value === null ? [{ key: 'caller', label: t('table.caller') }] : []),
+        ...(find.value !== '' && group.value === null ? [{ key: 'caller', label: t('table.caller'), sortable: true }] : []),
         { key: 'calls', label: t('table.calls'), numeric: true, sortable: true },
         { key: 'total', label: estimated(t('flame.total', { label: of })), numeric: true, sortable: true },
         { key: 'self', label: estimated(t('flame.self', { label: of })), numeric: true, sortable: true },
@@ -115,7 +132,7 @@ const columns = computed<Column[]>(() => {
 });
 
 function sort(key: string): void {
-    const first = key === 'name' ? 'asc' : 'desc';
+    const first = key === 'name' || key === 'caller' ? 'asc' : 'desc';
     const flipped = order.value.dir === 'asc' ? 'desc' : 'asc';
     void address.change({ blocksSort: key, blocksDir: order.value.sort === key ? flipped : first, blocks: null });
 }
@@ -149,12 +166,12 @@ function sort(key: string): void {
                 <p>
                     <button type="button" class="button" @click="zoomTo(null)">{{ t('flame.whole') }}</button>
                 </p>
-                <ol class="zoomed__callers" :aria-label="t('flame.callers')">
+                <ol ref="trail" class="zoomed__callers" :aria-label="t('flame.callers')">
                     <li v-for="caller in callers.head" :key="caller.path">
                         <button type="button" class="zoomed__caller" @click="zoomTo(caller.path)"><FullName :text="caller.name" :most="narrow ? 24 : 72" /></button>
                     </li>
                     <li v-if="callers.folded.length > 0">
-                        <button type="button" class="button" @click="unfolded = true">{{ t('fn.folded', { count: count(callers.folded.length) }) }}</button>
+                        <button type="button" class="button" @click="unfoldCallers">{{ t('fn.folded', { count: count(callers.folded.length) }) }}</button>
                     </li>
                     <li v-for="caller in callers.tail" :key="caller.path">
                         <button type="button" class="zoomed__caller" @click="zoomTo(caller.path)"><FullName :text="caller.name" :most="narrow ? 24 : 72" /></button>
@@ -179,13 +196,13 @@ function sort(key: string): void {
                 :zoom="data.zoom?.path ?? -1"
                 :find="find"
                 @choose="(path) => path !== data?.zoom?.path && zoomTo(path)"
-                @group="narrowed"
+                @group="listed"
                 @out="out"
             />
-            <section ref="list" class="panel">
+            <section ref="list" class="panel" tabindex="-1">
                 <h2>{{ heading }}</h2>
                 <p class="list__order">
-                    <button v-if="group !== null" type="button" class="button" @click="group = null">{{ t('flame.allCalled') }}</button>
+                    <button v-if="group !== null" type="button" class="button" @click="listed(null)">{{ t('flame.allCalled') }}</button>
                     <CallOrder :active="order.sort === 'call'" @choose="address.change({ blocksSort: null, blocksDir: null, blocks: null })" />
                 </p>
                 <p v-if="data.rows.total === 0">{{ t(find !== '' ? 'flame.noMatch' : 'flame.noCallee') }}</p>

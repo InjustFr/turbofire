@@ -62,12 +62,13 @@ const toCalls = (entry: Named) => address.to('/calls', kept({ fn: entry.id }));
 
 const columns = computed<Column[]>(() => {
     const value = measure.value === 'time' ? t('graph.value') : t(data.value?.summary.sampled ? 'table.allocated' : 'table.peak');
-    return [
-        { key: 'caller', label: t('graph.caller'), sortable: true },
-        { key: 'name', label: t('table.name'), sortable: true },
+    const caller = { key: 'caller', label: t('graph.caller'), sortable: true };
+    const name = { key: 'name', label: t('table.name'), sortable: true };
+    const figures = [
         { key: 'calls', label: t('table.calls'), numeric: true, sortable: true },
         { key: 'value', label: data.value?.summary.sampled ? t('table.estimated', { label: value }) : value, numeric: true, sortable: true },
     ];
+    return narrow.value ? [name, ...figures, caller] : [caller, name, ...figures];
 });
 
 function sort(key: string): void {
@@ -113,11 +114,14 @@ function choose(id: number): void {
                 :chosen="data.chosen?.id ?? null"
                 :measure="data.measure"
                 :sampled="data.summary.sampled"
+                :full="data.drawing.full"
                 @choose="choose"
                 @open="open"
             />
             <NoteLine v-if="data.drawing.leftOut > 0">{{ t('graph.leftOut', { count: count(data.drawing.leftOut) }, data.drawing.leftOut) }}</NoteLine>
-            <NoteLine v-if="data.drawing.full" warning>{{ t('graph.full') }}</NoteLine>
+            <div role="status">
+                <NoteLine v-if="data.drawing.full" warning>{{ t('graph.full') }}</NoteLine>
+            </div>
             <section class="panel">
                 <h2>{{ t('graph.list') }}</h2>
                 <p class="list__order">

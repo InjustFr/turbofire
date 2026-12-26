@@ -212,8 +212,8 @@ function flameOf(loaded: Loaded, least: number): NamedFlame | null {
     if (!drawn) {
         const paths = pathsOf(loaded);
         const { chain, folded, level, spread } = unfold(paths, paths.time, summary.time, least, slowest);
-        const blocks = flame(paths, { values: paths.time, total: summary.time, least, keep: chain });
-        for (const block of blocks.blocks) if (chain.includes(block.path)) block.kept = true;
+        const blocks = flame(paths, { values: paths.time, total: summary.time, least, keep: chain, folded });
+        for (const block of blocks.blocks) if (chain[block.level] === block.path) block.kept = true;
         const names = namesOf(functions, [...blocks.blocks.map((block) => block.id), slowest]);
         drawn = { ...blocks, names, marked: slowest, hotLevel: level, folded, spread };
         flames.set(least, drawn);

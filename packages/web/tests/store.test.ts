@@ -221,6 +221,11 @@ describe('the call graph and the flame graph page', () => {
         const flat = load(measured([['f', '/a.php', 1]], [[-1, 0, 1, 100, 0, 0]]));
         expect(callsPage(flat, { ...calls, measure: 'memory' })).toMatchObject({ drawing: null, marked: null });
         expect(flamePage(flat, { ...blocks, measure: 'memory' }).flame).toBeNull();
+        const outer = load(measured([['f', '/a.php', 1]], [[-1, 0, 1, 0, 0, 0]], [100, 0, 500]));
+        for (const measure of ['time', 'memory'] as const) {
+            expect(callsPage(outer, { ...calls, measure })).toMatchObject({ drawing: null, marked: null });
+            expect(flamePage(outer, { ...blocks, measure }).flame).toBeNull();
+        }
         expect(callsPage(load(measured([], [])), calls)?.drawing).toBeNull();
     });
 

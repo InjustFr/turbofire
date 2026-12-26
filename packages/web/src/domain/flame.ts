@@ -93,6 +93,7 @@ interface Wanted {
     least: number;
     from?: number;
     keep?: number[];
+    folded?: [number, number][];
 }
 
 interface Drawn {
@@ -101,7 +102,7 @@ interface Drawn {
     start: number;
 }
 
-export function flame(paths: Paths, { values, total, least, from = -1, keep = [] }: Wanted): Flame {
+export function flame(paths: Paths, { values, total, least, from = -1, keep = [], folded = [] }: Wanted): Flame {
     const { row, level, calls, firstChild, nextSibling, firstTop, count } = paths;
     const scale = from === -1 ? total : (values[from] as number);
     const narrowest = scale * least;
@@ -116,11 +117,10 @@ export function flame(paths: Paths, { values, total, least, from = -1, keep = []
         if ((values[path] as number) < narrowest) tooNarrow++;
     }
 
-    const kept = new Set(keep);
     const blocks: FlameBlock[] = [];
     let above: Drawn[] = [{ path: -1, at: -1, start: 0 }];
     let drawn = 0;
-    let capped: number | null = null;
+    let limited = false;
     while (above.length > 0) {
         const added: FlameBlock[] = [];
         const next: Drawn[] = [];
@@ -133,7 +133,7 @@ export function flame(paths: Paths, { values, total, least, from = -1, keep = []
             const first = root ? from : parent.path === -1 ? firstTop : (firstChild[parent.path] as number);
             for (let path = first; path !== -1; path = root ? -1 : (nextSibling[path] as number)) {
                 const own = values[path] as number;
-                if ((own < narrowest || own === 0) && !kept.has(path) && path !== from) {
+                if ((own < narrowest || own === 0) && path !== keep[drawn] && path !== from) {
                     narrowValue += own;
                     narrowCalls += calls?.[path] ?? 0;
                     narrow++;
@@ -148,21 +148,35 @@ export function flame(paths: Paths, { values, total, least, from = -1, keep = []
                 added.push({ level: drawn, start, width: narrowValue / scale, id: null, grouped: narrow, value: narrowValue, calls: calls ? narrowCalls : null, parent: parent.at, path: -1, under: parent.path });
             }
         }
-        if (capped === null && (drawn === MOST_LEVELS || blocks.length + added.length > MOST_BLOCKS)) capped = drawn;
-        if (capped !== null) {
-            const chain = added.filter((block) => kept.has(block.path));
-            if (chain.length === 0) break;
-            const indexes = new Map(next.map((each) => [each.path, each]));
-            above = chain.map((block, offset) => ({ path: block.path, at: blocks.length + offset, start: indexes.get(block.path)?.start ?? 0 }));
-            blocks.push(...chain);
-        } else {
-            if (added.length === 0) break;
-            blocks.push(...added);
-            above = next;
-        }
+        limited = drawn === MOST_LEVELS || blocks.length + added.length > MOST_BLOCKS;
+        if (limited || added.length === 0) break;
+        blocks.push(...added);
+        above = next;
         drawn++;
     }
-    return { blocks, levels, drawn, capped: capped === null ? 0 : levels - capped, tooNarrow };
+
+    const full = drawn;
+    let beyond = 0;
+    if (limited && keep.length > full) {
+        let at = full === 0 ? -1 : blocks.findIndex((block) => block.path === keep[full - 1]);
+        let start = blocks[at]?.start ?? 0;
+        for (let depth = full; depth < keep.length; depth++) {
+            const path = keep[depth] as number;
+            const up = depth === 0 ? -1 : (keep[depth - 1] as number);
+            for (let each = up === -1 ? firstTop : (firstChild[up] as number); each !== path; each = nextSibling[each] as number) {
+                const own = values[each] as number;
+                if (own > 0 && own >= narrowest) start += own / scale;
+            }
+            if (folded.some(([first, last]) => depth >= first && depth <= last)) continue;
+            const own = values[path] as number;
+            const width = scale > 0 ? own / scale : 0;
+            blocks.push({ level: depth, start, width, id: row[path] as number, grouped: 0, value: own, calls: calls?.[path] ?? null, parent: at, path, under: up });
+            at = blocks.length - 1;
+            drawn = depth + 1;
+            beyond++;
+        }
+    }
+    return { blocks, levels, drawn, capped: limited ? levels - full - beyond : 0, tooNarrow };
 }
 
 export interface Unfolded {
@@ -170,12 +184,6 @@ export interface Unfolded {
     folded: [number, number][];
     level: number | null;
     spread: number | null;
-}
-
-function rowsOf(deep: number, folded: Uint8Array): number {
-    let rows = deep + 1;
-    for (let level = 1; level < deep; level++) if (folded[level]) rows -= folded[level - 1] ? 1 : 0;
-    return rows;
 }
 
 export function unfold(paths: Paths, values: Float64Array, total: number, least: number, marked: number | null): Unfolded {
@@ -197,7 +205,13 @@ export function unfold(paths: Paths, values: Float64Array, total: number, least:
 
     const chain = chainTo(paths, target);
     const deep = chain.length - 1;
-    const folded = new Uint8Array(deep);
+    const folded = new Uint8Array(deep + 1);
+    let rows = deep + 1;
+    const hide = (at: number): void => {
+        if (folded[at]) return;
+        rows -= (folded[at - 1] as number) + (folded[at + 1] as number);
+        folded[at] = 1;
+    };
     const single = (at: number): boolean => {
         let other = 0;
         for (const child of childrenOf(paths, chain[at - 1] as number)) if (child !== chain[at]) other += values[child] as number;
@@ -212,14 +226,14 @@ export function unfold(paths: Paths, values: Float64Array, total: number, least:
     }
     for (const run of runs.filter((each) => each.length > 1).sort((a, b) => b.length - a.length)) {
         for (const at of run) {
-            if (rowsOf(deep, folded) <= FIRST_ROWS) break;
-            folded[at] = 1;
+            if (rows <= FIRST_ROWS) break;
+            hide(at);
         }
     }
     const middle = Array.from({ length: Math.max(0, deep - 1) }, (_, index) => index + 1).sort((a, b) => Math.abs(a - deep / 2) - Math.abs(b - deep / 2) || a - b);
     for (const at of middle) {
-        if (rowsOf(deep, folded) <= FIRST_ROWS) break;
-        folded[at] = 1;
+        if (rows <= FIRST_ROWS) break;
+        hide(at);
     }
     const ranges: [number, number][] = [];
     for (let at = 1; at < deep; at++) {
