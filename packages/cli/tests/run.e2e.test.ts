@@ -119,7 +119,7 @@ describe('run', () => {
 
     it('keeps waiting for a fork that is shutting down after Ctrl-C', async () => {
         const options = setup(
-            'function child() {} $parent = getmypid(); if (pcntl_fork() === 0) { pcntl_async_signals(true); $stop = false; pcntl_signal(SIGINT, function () use (&$stop) { $stop = true; }); while (posix_getppid() === $parent) usleep(10000); touch("ready"); while (!$stop) usleep(10000); usleep(2000000); child(); exit; }',
+            'function child() {} $parent = getmypid(); if (pcntl_fork() === 0) { pcntl_async_signals(true); $stop = false; pcntl_signal(SIGINT, function () use (&$stop) { $stop = true; }); while (shell_exec("kill -0 $parent 2>&1") === null) usleep(10000); touch("ready"); while (!$stop) usleep(10000); usleep(2000000); child(); exit; }',
         );
         const run = spawn(BIN, ['run', 'script.php'], { ...options, detached: true });
         let stderr = '';
