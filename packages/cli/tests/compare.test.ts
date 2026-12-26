@@ -126,7 +126,12 @@ describe('report --compare', () => {
                 caller: { name: 'main', calls: { before: 2, after: 5, difference: 3 } },
                 callsFromItself: { before: 0, after: 1, difference: 1 },
             },
-            { name: 'fib', calls: { difference: 2 }, callsFromItself: { before: 4, after: 6, difference: 2 } },
+            {
+                name: 'fib',
+                calls: { difference: 2 },
+                caller: { name: 'main', calls: { before: 1, after: 1 } },
+                callsFromItself: { before: 4, after: 6, difference: 2 },
+            },
             { name: 'young', status: 'new', lineBefore: null, calls: { before: null, after: 1, difference: 1 } },
             {
                 name: 'old',
@@ -160,27 +165,79 @@ describe('report --compare', () => {
         const gone = turbofire(['report', '--compare', ...paths]).stdout;
         expect(gone).toContain('| `old` (gone) | 1 →  (-1) | 500 ns →  (-500 ns) |');
         expect(gone).toContain('`main` (gone caller): calls 1 →  (-1)');
+        expect(gone).toContain(' → 100 ns (+100 ns, noise?) |');
+        expect(gone).toContain('1 left out: their difference is small and may be noise.');
     });
 
     it.each([
-        ['a quarter of the smaller value', 1000, 1250, 2000, false],
-        ['under a quarter of the smaller value', 1000, 1249, 2000, true],
-        ['the same, decreasing', 1249, 1000, 2000, true],
-        ['a hundredth of the larger total', 0, 1000, 100_000, false],
-        ['under a hundredth of the larger total', 0, 999, 100_000, true],
-    ])('marks noise: %s', (_, first, second, total, noise) => {
-        const path = (time: number): string =>
+        ['a quarter of the smaller value', 1000, 1250, 2000, 2000, false],
+        ['under a quarter of the smaller value', 1000, 1249, 2000, 2000, true],
+        ['the same, decreasing', 1249, 1000, 2000, 2000, true],
+        ['a hundredth of the larger total', 0, 1000, 100_000, 100_000, false],
+        ['under a hundredth of the larger total', 0, 999, 100_000, 100_000, true],
+        ['under a hundredth of the larger total, over one of the smaller', 0, 500, 1000, 100_000, true],
+    ])('marks noise: %s', (_, first, second, firstTotal, secondTotal, noise) => {
+        const path = (time: number, total: number): string =>
             profile(
                 [['f', null, 0]],
                 time === 0 ? [] : [[-1, 0, 1, time, 0, 0]],
                 { time: total, outside: [total - time, 0, 0] },
             );
-        const { selfTime, inclusiveTime, calls } = json([path(first), path(second)]).rankings;
+        const { selfTime, inclusiveTime, calls } = json([path(first, firstTotal), path(second, secondTotal)]).rankings;
         for (const ranking of [selfTime, inclusiveTime]) {
             expect(ranking).toMatchObject({ differing: 1, leftOutAsNoise: noise ? 1 : 0 });
             expect(ranking.lines).toHaveLength(noise ? 0 : 1);
         }
         for (const line of calls.lines) expect(line.selfTimeNs.possibleNoise).toBe(noise);
+    });
+
+    it('ranks by the size of the difference, decreases with increases', () => {
+        const path = (down: number, up: number): string =>
+            profile(
+                [
+                    ['down', FILE, 1],
+                    ['up', FILE, 2],
+                ],
+                [
+                    [-1, 0, down, down * 1000, 0, down * 100],
+                    [-1, 1, up, up * 1000, 0, up * 100],
+                ],
+            );
+        for (const ranking of Object.values(json([path(10, 1), path(1, 3)]).rankings)) {
+            expect(ranking.lines.map((line) => line.name)).toEqual(['down', 'up']);
+        }
+    });
+
+    it('gives the main caller when no count changed', () => {
+        const path = (time: number): string =>
+            profile(
+                [
+                    ['a', FILE, 1],
+                    ['b', FILE, 2],
+                    ['f', FILE, 3],
+                ],
+                [
+                    [-1, 0, 1, 10, 0, 0],
+                    [-1, 1, 1, 10, 0, 0],
+                    [0, 2, 1, time, 0, 0],
+                    [1, 2, 3, 100, 0, 0],
+                ],
+            );
+        expect(json([path(1000), path(5000)]).rankings.selfTime.lines[0]).toMatchObject({
+            name: 'f',
+            caller: { name: 'b', calls: { before: 3, after: 3, difference: 0 } },
+        });
+    });
+
+    it('shows 10 functions of a ranking by default', () => {
+        const many = profile(
+            Array.from({ length: 11 }, (_, index): Entry => [`f${index}`, FILE, index]),
+            Array.from({ length: 11 }, (_, index): Node => [-1, index, 1, 1000, 0, 100]),
+        );
+        for (const ranking of Object.values(json([profile([], []), many]).rankings)) {
+            expect(ranking.differing).toBe(11);
+            expect(ranking.lines).toHaveLength(10);
+        }
     });
 
     it('says in words that nothing differs, with or without any function', () => {
@@ -199,8 +256,8 @@ describe('report --compare', () => {
     });
 
     it('warns about dropped calls, other labels and versions, other paths and inflated times', () => {
-        const tiny = (file: string, header: object = {}): string =>
-            profile([['tiny', file, 1]], [[-1, 0, 100_000, 1000, 0, 0]], header);
+        const tiny = (file: string, header: object = {}, calls = 100_000): string =>
+            profile([['tiny', file, 1]], [[-1, 0, calls, 1000, 0, 0]], header);
         const { warnings, notes } = json([
             tiny('/here/a.php', { droppedCalls: 4, label: 'GET /a' }),
             tiny('/there/a.php', { droppedCalls: 2, label: 'GET /b', runtimeVersion: '8.4.0' }),
@@ -215,6 +272,22 @@ describe('report --compare', () => {
         ]);
         expect(notes.join()).not.toContain('exact');
         expect(json([tiny('/a.php'), tiny('/a.php')]).warnings).toEqual([]);
+
+        const whole = tiny('/a.php', {}, 1);
+        const dropped = tiny('/a.php', { droppedCalls: 1 }, 1);
+        const inflated = tiny('/a.php');
+        for (const paths of [
+            [whole, dropped],
+            [dropped, whole],
+        ]) {
+            expect(json(paths).notes.join()).not.toContain('exact');
+        }
+        for (const paths of [
+            [whole, inflated],
+            [inflated, whole],
+        ]) {
+            expect(json(paths).warnings).toEqual([expect.stringContaining('their real share is lower: `tiny`')]);
+        }
     });
 
     const sample = { mode: 'sample', counts: false, idle: 0, timeInterval: 1, memoryInterval: 1, outside: [0, 0] };
