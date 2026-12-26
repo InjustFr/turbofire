@@ -28,3 +28,23 @@ export function writeProfile(folder: string, functions: Entry[], nodes: Node[], 
     );
     return path;
 }
+
+export type SampleEntry = [string, string | null, number, number | null];
+export type SampleNode = [number, number, number, number];
+
+export function writeSample(folder: string, functions: SampleEntry[], nodes: SampleNode[], header: object = {}): string {
+    const outside = (header as { outside?: [number, number] }).outside ?? [0, 0];
+    return writeProfile(folder, [], [], {
+        runtime: 'node',
+        mode: 'sample',
+        counts: false,
+        idle: 0,
+        timeInterval: 1_000_000,
+        memoryInterval: 32_768,
+        time: nodes.reduce((total, node) => total + node[2], outside[0]),
+        outside,
+        functions,
+        nodes,
+        ...header,
+    });
+}

@@ -21,7 +21,7 @@ npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
 
 `run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
 
-`report <profile>` reads a PHP profile (not yet a sampled Node one) and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
+`report <profile>` reads a PHP or [Node](#node) profile and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (for PHP, how much each one raised the peak) and calls.
 
 | Option | Default | |
 |---|---|---|
@@ -149,6 +149,35 @@ curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/stop
 | `TURBOFIRE_COUNTS` | unset | `1` adds exact call counts per function, at a high cost |
 
 With neither `TURBOFIRE_TRACE=1` nor `TURBOFIRE_TOKEN`, the agent does nothing.
+
+`npx turbofire report <profile>` reads it, with the same `--json` and `--limit` options. Every time and memory figure is an estimate, marked `~` (in JSON, its name starts with `estimated`). An example, cut to one ranking:
+
+```markdown
+# Turbofire profile
+
+`/app/app.cjs`, `node` `22.16.0`, 2026-12-26T18:16:30.589Z
+
+Recording length ~209 ms: ~88.3 ms in functions, ~71.5 ms of garbage collection, ~208 µs outside any function, ~48.6 ms idle.
+
+Memory allocated on the JavaScript heap ~115 MB, ~32 KB of it outside any function. Memory outside that heap (`Buffer` contents) is not included.
+
+23 functions.
+
+Times and memory are estimates from sampling: a time sample every 1 ms, and a memory sample every 32 KB allocated on average. A function shown at 0 was not caught by a sample, which does not mean it cost nothing.
+
+Calls were not counted: set TURBOFIRE_COUNTS=1 to count them.
+
+## Hottest by self time
+
+2 of 23 functions.
+
+| Function | Calls | Self | Inclusive | Allocated memory | Location | Main caller |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fib` | not counted | ~44.8 ms | ~44.8 ms | ~0 B | `/app/app.cjs:1` | `module /app/app.cjs` ~44.8 ms |
+| `build` | not counted | ~42.4 ms | ~42.4 ms | ~114 MB | `/app/app.cjs:2` | `module /app/app.cjs` ~42.4 ms |
+```
+
+Node's own and native functions with no self time are left out of the inclusive ranking, so that the module loader does not hide your functions; the report says how many.
 
 What a Node profile is and is not:
 

@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
-import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type Profile, type TraceProfile } from '@turbofire/profile';
+import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type Profile, type ProfileFunction, type TraceProfile } from '@turbofire/profile';
 import { code, markdown } from './markdown.ts';
+import { sampleFacts, sampleMarkdown } from './sample.ts';
 import { shorten, visible } from './text.ts';
 
 const LARGEST_FILE = 128 * 1024 * 1024;
@@ -68,32 +69,42 @@ export function inflatedWarning(names: string[]): string {
     return `Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: ${names.map(code).join(', ')}.`;
 }
 
-export function isoDate(createdAt: number): string {
+function isoDate(createdAt: number): string {
     const date = new Date(createdAt);
     return Number.isNaN(date.getTime()) ? 'unknown' : date.toISOString();
+}
+
+export function byFunction(a: ProfileFunction, b: ProfileFunction): number {
+    return order(a.name, b.name) || order(a.file ?? '', b.file ?? '') || a.line - b.line;
+}
+
+export function top<T>(rows: T[], figure: (row: T) => number, ties: (a: T, b: T) => number, limit: number): number[] {
+    return rows
+        .map((row, index) => ({ row, index }))
+        .filter(({ row }) => figure(row) > 0)
+        .sort(({ row: a }, { row: b }) => figure(b) - figure(a) || ties(a, b))
+        .slice(0, limit)
+        .map(({ index }) => index);
+}
+
+export function origin({ label, runtime, runtimeVersion, createdAt }: Profile) {
+    return {
+        label: shorten(label, 'ends'),
+        runtime: shorten(runtime, 'ends'),
+        runtimeVersion: shorten(runtimeVersion, 'ends'),
+        createdAtUnixMs: createdAt,
+        date: isoDate(createdAt),
+    };
 }
 
 export function facts(profile: TraceProfile, limit: number) {
     const { functions } = analyze(profile);
     const listed = new Set<number>();
     const rank = (figure: (row: FunctionRow) => number): Line[] =>
-        functions
-            .map((row, index) => ({ row, index }))
-            .filter(({ row }) => figure(row) > 0)
-            .sort(
-                ({ row: a }, { row: b }) =>
-                    figure(b) - figure(a) ||
-                    b.inclusive.time - a.inclusive.time ||
-                    b.calls - a.calls ||
-                    order(a.name, b.name) ||
-                    order(a.file ?? '', b.file ?? '') ||
-                    a.line - b.line,
-            )
-            .slice(0, limit)
-            .map(({ index }) => {
-                listed.add(index);
-                return lineOf(functions, index);
-            });
+        top(functions, figure, (a, b) => b.inclusive.time - a.inclusive.time || b.calls - a.calls || byFunction(a, b), limit).map((index) => {
+            listed.add(index);
+            return lineOf(functions, index);
+        });
     const rankings = Object.fromEntries(Object.entries(RANKINGS).map(([name, figure]) => [name, rank(figure)])) as Record<Ranking, Line[]>;
     const calls = functions.reduce((total, row) => total + row.calls, 0);
 
@@ -114,11 +125,7 @@ export function facts(profile: TraceProfile, limit: number) {
             : 'Call counts are exact.';
 
     return {
-        label: shorten(profile.label, 'ends'),
-        runtime: shorten(profile.runtime, 'ends'),
-        runtimeVersion: shorten(profile.runtimeVersion, 'ends'),
-        createdAtUnixMs: profile.createdAt,
-        date: isoDate(profile.createdAt),
+        ...origin(profile),
         timeNs: profile.time,
         peakMemoryBytes: profile.peakMemory,
         calls,
@@ -138,12 +145,6 @@ export function load(path: string): Profile {
     return readProfile(readFileSync(path, 'utf8'));
 }
 
-function loadTrace(path: string): TraceProfile {
-    const profile = load(path);
-    if (profile.mode !== 'trace') throw new ProfileError('mode: sampled Node profiles cannot be reported yet');
-    return profile;
-}
-
 const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
 
 export function unreadable(path: string, error: unknown): number {
@@ -152,10 +153,18 @@ export function unreadable(path: string, error: unknown): number {
     return 1;
 }
 
+function rendered(profile: Profile, limit: number, json: boolean): string {
+    if (profile.mode === 'sample') {
+        const summary = sampleFacts(profile, limit);
+        return json ? `${JSON.stringify(summary)}\n` : sampleMarkdown(summary);
+    }
+    const summary = facts(profile, limit);
+    return json ? `${JSON.stringify(summary)}\n` : markdown(summary);
+}
+
 export function report(path: string, limit: number, json: boolean): number {
     try {
-        const summary = facts(loadTrace(path), limit);
-        process.stdout.write(json ? `${JSON.stringify(summary)}\n` : markdown(summary));
+        process.stdout.write(rendered(load(path), limit, json));
         return 0;
     } catch (error) {
         return unreadable(path, error);
