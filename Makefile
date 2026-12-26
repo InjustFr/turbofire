@@ -15,8 +15,9 @@ SANDBOX := docker run --rm --network none --user 0 --entrypoint bash -v $(CURDIR
 
 extension:
 	cd extension && { [ -f Makefile ] || { phpize && ./configure --enable-turbofire; }; } >/dev/null
-	rm -f extension/modules/turbofire.so extension/.libs/turbofire.so extension/turbofire.lo extension/turbofire.o
+	rm -f extension/modules/turbofire.* extension/.libs/turbofire.* extension/turbofire.la extension/turbofire.lo extension/turbofire.o
 	$(MAKE) -C extension -j$(JOBS) >/dev/null
+	@php -n -d extension=$(EXTENSION) -r 'exit(extension_loaded("turbofire") ? 0 : 1);' || { echo "The extension was built but does not load"; exit 1; }
 
 test-extension: extension
 	cd extension && TEST_PHP_ARGS="-q" NO_INTERACTION=1 php run-tests.php -n -q -j$(JOBS) -d extension=$(EXTENSION) tests
