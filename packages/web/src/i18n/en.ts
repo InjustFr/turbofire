@@ -59,9 +59,9 @@ export const en = {
         scale: 'The thickness of each line follows the time that goes through it.',
         through: '{time} of {total} go through this step.',
         calls: '{count} call | {count} calls',
-        fold: '{count} more stations',
-        branch: 'Branch from {from}',
-        others: '{count} other call leaves this path. | {count} other calls leave this path.',
+        fold: '{count} more functions',
+        branch: 'Called by {from}',
+        others: '{count} other function is called from this path. | {count} other functions are called from this path.',
         table: 'See the table',
     },
     table: {
