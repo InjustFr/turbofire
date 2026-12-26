@@ -14,3 +14,4 @@ coverage/
 !/extension/tests/*.phpt
 !/extension/tests/*.inc
 /var/
+/.claude/worktrees/
