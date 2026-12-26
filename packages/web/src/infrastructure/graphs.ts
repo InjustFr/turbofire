@@ -63,7 +63,7 @@ function callsOf(loaded: Loaded): Calls {
     tree.rows.forEach((callee, node) => {
         const parent = tree.parents[node] as number;
         const key = pair(parent === -1 ? -1 : (tree.rows[parent] as number), callee);
-        if (!seen.has(key)) seen.set(key, node);
+        if ((functions[callee] as Fn).callers.length > 1 && !seen.has(key)) seen.set(key, node);
         if (first[callee] === -1) first[callee] = node;
     });
     const caller: number[] = [];
