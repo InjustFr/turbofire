@@ -50,6 +50,7 @@ ZEND_END_MODULE_GLOBALS(turbofire)
 
 ZEND_DECLARE_MODULE_GLOBALS(turbofire)
 #define TF(v) ZEND_MODULE_GLOBALS_ACCESSOR(turbofire, v)
+#define TF_GLOBALS() ZEND_MODULE_GLOBALS_BULK(turbofire)
 #if defined(ZTS) && defined(COMPILE_DL_TURBOFIRE)
 ZEND_TSRMLS_CACHE_DEFINE()
 #endif
@@ -64,6 +65,11 @@ static zend_always_inline uint64_t tf_now(void)
 {
 #ifdef __APPLE__
 	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#elif defined(__aarch64__)
+	uint64_t ticks, frequency;
+	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(ticks));
+	__asm__("mrs %0, cntfrq_el0" : "=r"(frequency));
+	return ticks / frequency * 1000000000ULL + ticks % frequency * 1000000000ULL / frequency;
 #else
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -76,7 +82,7 @@ static zend_string *tf_copy(zend_string *value)
 	return value ? zend_string_copy(value) : NULL;
 }
 
-static uint32_t tf_function_id(zend_function *func)
+static uint32_t tf_function_id(zend_turbofire_globals *g, zend_function *func)
 {
 	bool user = ZEND_USER_CODE(func->type);
 	zend_string *name = func->common.function_name;
@@ -85,28 +91,33 @@ static uint32_t tf_function_id(zend_function *func)
 	uint32_t line = user ? func->op_array.line_start : 0;
 	zend_ulong key = (zend_ulong) (uintptr_t) (user ? (void *) func->op_array.opcodes : (void *) func);
 
-	zval *known = zend_hash_index_find(&TF(function_index), key);
+	zval *known = zend_hash_index_find(&g->function_index, key);
 	if (known) {
-		tf_function *f = &TF(functions)[Z_LVAL_P(known)];
+		tf_function *f = &g->functions[Z_LVAL_P(known)];
 		if (f->name == name && f->class_name == class_name && f->file == file && f->line == line) {
 			return (uint32_t) Z_LVAL_P(known);
 		}
 	}
-	if (TF(function_count) == TF(function_capacity)) {
-		TF(function_capacity) = TF(function_capacity) ? TF(function_capacity) * 2 : 1024;
-		TF(functions) = perealloc(TF(functions), TF(function_capacity) * sizeof(tf_function), 1);
+	if (g->function_count == g->function_capacity) {
+		g->function_capacity = g->function_capacity ? g->function_capacity * 2 : 1024;
+		g->functions = perealloc(g->functions, g->function_capacity * sizeof(tf_function), 1);
 	}
-	uint32_t id = TF(function_count)++;
-	TF(functions)[id] = (tf_function) { tf_copy(name), tf_copy(class_name), tf_copy(file), line };
+	uint32_t id = g->function_count++;
+	g->functions[id] = (tf_function) { tf_copy(name), tf_copy(class_name), tf_copy(file), line };
 	zval value;
 	ZVAL_LONG(&value, id);
-	zend_hash_index_update(&TF(function_index), key, &value);
+	zend_hash_index_update(&g->function_index, key, &value);
 	return id;
 }
 
-static zend_always_inline tf_sample tf_measure(void)
+static zend_always_inline tf_sample tf_measure(const zend_turbofire_globals *g)
 {
-	return (tf_sample) { tf_now(), zend_memory_usage(0), zend_memory_peak_usage(0) };
+	tf_sample sample = { tf_now(), zend_memory_usage(0), zend_memory_peak_usage(0) };
+	if (g->active) {
+		sample.time = MAX(sample.time, g->tree.last.time);
+		sample.peak = MAX(sample.peak, g->tree.last.peak);
+	}
+	return sample;
 }
 
 static bool tf_requested(void);
@@ -115,23 +126,25 @@ static void tf_finish(void);
 
 static void tf_begin(zend_execute_data *execute_data)
 {
-	if (UNEXPECTED(TF(awaiting_request))) {
-		TF(awaiting_request) = false;
+	zend_turbofire_globals *g = TF_GLOBALS();
+	if (UNEXPECTED(g->awaiting_request)) {
+		g->awaiting_request = false;
 		if (tf_requested()) {
 			zend_memory_reset_peak_usage();
 			tf_start();
 		}
 	}
-	if (TF(active)) {
-		tf_sample sample = tf_measure();
-		tf_tree_enter(&TF(tree), execute_data, tf_function_id(execute_data->func), sample);
+	if (g->active) {
+		tf_sample sample = tf_measure(g);
+		tf_tree_enter(&g->tree, execute_data, tf_function_id(g, execute_data->func), sample);
 	}
 }
 
 static void tf_end(zend_execute_data *execute_data, zval *return_value)
 {
-	if (TF(active)) {
-		tf_tree_leave(&TF(tree), execute_data, tf_measure());
+	zend_turbofire_globals *g = TF_GLOBALS();
+	if (g->active) {
+		tf_tree_leave(&g->tree, execute_data, tf_measure(g));
 	}
 }
 
@@ -157,7 +170,7 @@ static void tf_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 			zend_hash_index_add_new_ptr(&TF(fiber_stacks), key, stack);
 		}
 	}
-	tf_tree_switch(&TF(tree), stack, tf_measure());
+	tf_tree_switch(&TF(tree), stack, tf_measure(TF_GLOBALS()));
 }
 
 static void tf_fiber_destroy(zend_fiber_context *context)
@@ -371,14 +384,14 @@ static void tf_start(void)
 {
 	zend_hash_init(&TF(function_index), 1024, NULL, NULL, 1);
 	zend_hash_init(&TF(fiber_stacks), 8, NULL, tf_stack_free, 1);
-	TF(started) = tf_measure();
+	TF(started) = tf_measure(TF_GLOBALS());
 	tf_tree_start(&TF(tree), &TF(main_stack), 4096, (uint32_t) MAX(1, MIN(TF(max_nodes), UINT32_MAX - 1)), TF(started));
 	TF(active) = true;
 }
 
 static void tf_finish(void)
 {
-	tf_tree_charge(&TF(tree), tf_measure());
+	tf_tree_charge(&TF(tree), tf_measure(TF_GLOBALS()));
 	TF(active) = false;
 	tf_report();
 	for (uint32_t i = 0; i < TF(function_count); i++) {
