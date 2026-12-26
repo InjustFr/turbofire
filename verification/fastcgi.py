@@ -28,7 +28,7 @@ def read(stream, length):
 def main(arguments):
     *options, url = arguments
     url = urlsplit(url)
-    script = "/index.php" if url.path == "/" else url.path
+    script = url.path if url.path.endswith(".php") else "/index.php"
     params = {
         "REQUEST_METHOD": "GET",
         "REQUEST_URI": url.path + ("?" + url.query if url.query else ""),
@@ -38,8 +38,14 @@ def main(arguments):
         "DOCUMENT_ROOT": ROOT,
         "SERVER_PROTOCOL": "HTTP/1.1",
     }
-    for header in options[1::2]:
-        name, colon, value = header.partition(":")
+    for option, argument in zip(options[::2], options[1::2]):
+        if option == "--param":
+            name, equals, value = argument.partition("=")
+            params.pop(name, None)
+            if equals:
+                params[name] = value
+            continue
+        name, colon, value = argument.partition(":")
         params["HTTP_" + (name if colon else name.rstrip(";")).upper().replace("-", "_")] = value.lstrip(" ")
     answer = {STDOUT: b"", STDERR: b""}
     with socket.create_connection((url.hostname, url.port), timeout=10) as connection, connection.makefile("rb") as stream:

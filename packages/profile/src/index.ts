@@ -1,5 +1,6 @@
 export {
     analyze,
+    nodeRows,
     type Analysis,
     type Call,
     type FunctionRow,
@@ -7,6 +8,7 @@ export {
     type SampleCall,
     type SampleFunctionRow,
 } from './analyze.ts';
+export { inflated, mainCaller, visible } from './shared.ts';
 export {
     compare,
     LINE_NUMBERS,

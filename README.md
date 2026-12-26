@@ -2,7 +2,7 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands, comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface is [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run`, `report` and `open` commands (the web interface), comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. Call graphs and flame graphs are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
@@ -94,6 +94,20 @@ A time difference marked "noise?" is under a quarter of the smaller value or und
 - Time differences are **not**: they come from two single runs. A difference under a quarter of the smaller value, or under a hundredth of the larger total time, is marked `noise?` and left out of the time rankings. Larger ones can be noise too, above all on a busy machine: run each version several times before concluding.
 - Functions are matched by name and file, so lines added above them change nothing. Closures of one function share their name and are compared as one group. A renamed or moved function shows as gone and new.
 - Both profiles must come from the same runtime. Sampled Node profiles cannot be compared yet.
+
+### Web interface
+
+Build it once, then open a profile:
+
+```sh
+npm ci
+npm run build
+npx turbofire open /tmp/turbofire/1798299926917-0123456789abcdef.json
+```
+
+`open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled Node profiles open too, their figures marked as estimated; only PHP profiles can be compared. The page is in French when the browser is, otherwise in English.
+
+The server listens on `127.0.0.1` only, refuses any other `Host`, serves nothing but its own files and the `.json` profiles directly in that folder, and the page sends nothing anywhere. It has no password: **while it runs, other programs and other users of the same machine can read the profiles of that folder.** Stop it when you are done, above all on a shared machine.
 
 Without Node, set an environment variable:
 

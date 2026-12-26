@@ -245,6 +245,10 @@ function analyzeSample({ functions, nodes }: SampleProfile): SampleAnalysis {
     return { nodes: inclusive, functions: rows };
 }
 
+export function nodeRows({ functions, nodes }: Profile): Int32Array {
+    return mergeFunctions<ProfileFunction, ProfileFunction>(functions, nodes, (entry) => entry).rowOfNode;
+}
+
 export function analyze(profile: TraceProfile): Analysis;
 export function analyze(profile: SampleProfile): SampleAnalysis;
 export function analyze(profile: Profile): Analysis | SampleAnalysis;

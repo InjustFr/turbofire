@@ -17,6 +17,7 @@ JOBS = {
     "TypeScript": ("node22", "make ts", TYPESCRIPT),
     "TypeScript on Node 24": ("node24", "make ts", TYPESCRIPT),
     "Run command": ("php node22", "make test-run", EXTENSION + COMMAND_LINE),
+    "Interface journey": ("php node22", "make journey", EXTENSION + COMMAND_LINE + ["packages/web/*"]),
 }
 READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py", "bin/once.py"]
 
@@ -40,9 +41,10 @@ def self_test():
     assert plan(["CONTRIBUTING.md", "docs/guides/frontend.md"])["test"] == []
     assert plan(["extension/engine.h"])["test"] == [name for name in JOBS if not name.startswith("TypeScript")]
     assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]
-    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command"]
-    assert plan(["packages/cli/src/run.ts"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command"]
+    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command", "Interface journey"]
+    assert plan(["packages/cli/src/run.ts"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command", "Interface journey"]
     assert "Run command" in plan(["extension/turbofire.c"])["test"]
+    assert plan(["packages/web/src/App.vue"])["test"] == ["TypeScript", "TypeScript on Node 24", "Interface journey"]
     for path in ["extension/turbofire.c", "bench/overhead.php", "docs/guides/frontend.md"]:
         assert not any(name.startswith("TypeScript") for name in plan([path])["test"])
     agent = plan(["packages/node/src/agent.js"])["jobs"].values()
