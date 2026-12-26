@@ -34,7 +34,7 @@ Header: `time` (total, ns), `peakMemory` (bytes), `droppedCalls` (calls past the
 
 `functions`: `[name, file, line]`. `nodes`: `[parent, function, calls, self time ns, self memory bytes, self peak growth bytes]`, parent `-1` at the top and always before its children. `outside`: time, memory and peak spent in no function. Self times plus `outside` equal `time`.
 
-### `sample` (Node): time and memory estimated
+### `sample` (Node and PHP): estimated
 
 Header:
 
@@ -47,3 +47,5 @@ Header:
 `nodes`: `[parent, function, self time ns, self allocated bytes]`, parent `-1` at the top and always before its children. Both figures are estimates. Allocated bytes are those of the JavaScript heap, objects already freed included; memory outside it (`Buffer` contents) is not there. Garbage collection is the function `(garbage collector)`. In a server recording, Node's own work to receive the control requests is included under Node's functions.
 
 `outside`: estimated `[time, memory]` spent in no function. Self times plus `outside` equal `time`. There is no peak memory and no dropped calls. V8 keeps only the innermost frames of a very deep stack (some 255 for time, 128 for memory), so such a call path starts in the middle.
+
+Everything above that names V8 or Node is about the Node agent. PHP writes the same shape with `null` where it measures nothing: `memoryInterval`, every memory figure (of `outside` and of `nodes`), `idle` (waiting is inside the function that waits) and every `calls`; `counts` is `false`. It adds `droppedSamples`: the samples that did not fit under `turbofire.max_nodes`, charged to their closest caller that did. A profile has either a `memoryInterval` and every memory figure, or neither. PHP keeps the innermost 1024 frames.

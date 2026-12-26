@@ -18,7 +18,7 @@ export interface ProfileNode extends Figures {
 
 export interface Estimate {
     estimatedTime: number;
-    estimatedMemory: number;
+    estimatedMemory: number | null;
 }
 
 export interface SampleFunction extends ProfileFunction {
@@ -41,10 +41,11 @@ interface Header {
 export interface SampleProfile extends Header {
     mode: 'sample';
     estimatedTime: number;
-    estimatedIdle: number;
+    estimatedIdle: number | null;
     timeInterval: number;
-    memoryInterval: number;
+    memoryInterval: number | null;
     counts: boolean;
+    droppedSamples: number | null;
     outside: Estimate;
     functions: SampleFunction[];
     nodes: SampleNode[];
@@ -178,16 +179,20 @@ function readSampleFunction(value: unknown, index: number, counts: boolean): Sam
     return { ...entry, calls };
 }
 
-function estimate(time: unknown, memory: unknown, place: string): Estimate {
+function estimate(time: unknown, memory: unknown, measured: boolean, place: string): Estimate {
     if (!isInteger(time, 0)) refuse(`${place} time`, NATURAL);
+    if (!measured) {
+        if (memory !== null) refuse(`${place} memory`, 'null, as memoryInterval is null');
+        return { estimatedTime: time, estimatedMemory: null };
+    }
     if (!isInteger(memory, 0)) refuse(`${place} memory`, NATURAL);
     return { estimatedTime: time, estimatedMemory: memory };
 }
 
-function readSampleNode(value: unknown, index: number, functions: number): SampleNode {
+function readSampleNode(value: unknown, index: number, functions: number, measured: boolean): SampleNode {
     if (!isTuple(value, 4)) refuse(`nodes[${index}]`, 'an array of 4 figures');
     const link = readLink(value, index, functions);
-    return { ...link, ...estimate(value[2], value[3], `nodes[${index}] self`) };
+    return { ...link, ...estimate(value[2], value[3], measured, `nodes[${index}] self`) };
 }
 
 function interval(data: Partial<Record<string, unknown>>, field: string): number {
@@ -197,10 +202,10 @@ function interval(data: Partial<Record<string, unknown>>, field: string): number
 
 function checkEstimates({ estimatedTime, outside, functions, nodes }: SampleProfile): void {
     let times = outside.estimatedTime;
-    let memories = outside.estimatedMemory;
+    let memories = outside.estimatedMemory ?? 0;
     for (const node of nodes) {
         times += node.estimatedTime;
-        memories += node.estimatedMemory;
+        memories += node.estimatedMemory ?? 0;
     }
     const calls = functions.reduce((total, entry) => total + (entry.calls ?? 0), 0);
     if (Math.max(times, memories, calls) > Number.MAX_SAFE_INTEGER) {
@@ -231,15 +236,18 @@ function readSample(data: Partial<Record<string, unknown>>): SampleProfile {
     const counts = readCounts(data);
     const outside = data['outside'];
     if (!isTuple(outside, 2)) refuse('outside', 'an array of 2 figures');
+    const memoryInterval = data['memoryInterval'] === null ? null : interval(data, 'memoryInterval');
+    const measured = memoryInterval !== null;
     const figures = {
         estimatedTime: natural(data, 'time'),
-        estimatedIdle: natural(data, 'idle'),
+        estimatedIdle: data['idle'] === null ? null : natural(data, 'idle'),
         timeInterval: interval(data, 'timeInterval'),
-        memoryInterval: interval(data, 'memoryInterval'),
-        outside: estimate(outside[0], outside[1], 'outside'),
+        memoryInterval,
+        droppedSamples: data['droppedSamples'] === undefined ? null : natural(data, 'droppedSamples'),
+        outside: estimate(outside[0], outside[1], measured, 'outside'),
     };
     const functions = list(data, 'functions').map((entry, index) => readSampleFunction(entry, index, counts));
-    const nodes = list(data, 'nodes').map((node, index) => readSampleNode(node, index, functions.length));
+    const nodes = list(data, 'nodes').map((node, index) => readSampleNode(node, index, functions.length, measured));
     const profile: SampleProfile = { ...header, mode: 'sample', counts, ...figures, functions, nodes };
     checkEstimates(profile);
     return profile;

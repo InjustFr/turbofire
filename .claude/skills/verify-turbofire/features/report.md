@@ -4,7 +4,7 @@
 
 Totals, four rankings, main caller, `--json`, `--limit`, dropped calls, inflated time warnings, escaping and shortening of names, one-line refusals. `--compare`: matching by name and file, grouped closures, new and gone functions, possible noise, warnings, refusals.
 
-Sampled Node profiles: estimated totals split in four, self, inclusive, memory and calls rankings.
+Sampled Node profiles: estimated totals split in four, self, inclusive, memory and calls rankings. Sampled PHP profiles: times only, memory and calls written as not measured and not counted.
 
 ## How to get to it (user POV)
 
