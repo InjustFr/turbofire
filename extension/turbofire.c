@@ -63,6 +63,7 @@ ZEND_BEGIN_MODULE_GLOBALS(turbofire)
 	HashTable fiber_stacks;
 	tf_sample started;
 	tf_sampler sampler;
+	zend_string *label;
 ZEND_END_MODULE_GLOBALS(turbofire)
 
 ZEND_DECLARE_MODULE_GLOBALS(turbofire)
@@ -246,36 +247,20 @@ static bool tf_entering(const zend_execute_data *frame)
 			return false;
 		}
 	}
-	const zend_op *loop_end = NULL;
 	for (const zend_op *op = code->opcodes; op < code->opcodes + code->last; op++) {
 		switch (op->opcode) {
 			case ZEND_JMP:
-				if (OP_JMP_ADDR(op, op->op1) == frame->opline) loop_end = op;
+				if (OP_JMP_ADDR(op, op->op1) == frame->opline) return false;
 				break;
 			case ZEND_JMPZ:
 			case ZEND_JMPNZ:
 			case ZEND_JMPZ_EX:
 			case ZEND_JMPNZ_EX:
-				if (OP_JMP_ADDR(op, op->op2) == frame->opline) loop_end = op;
+				if (OP_JMP_ADDR(op, op->op2) == frame->opline) return false;
 				break;
 		}
 	}
-	if (!loop_end) {
-		return true;
-	}
-	for (uint32_t i = code->num_args; i < (uint32_t) code->last_var; i++) {
-		if (Z_TYPE_P(ZEND_CALL_VAR_NUM(frame, i)) != IS_UNDEF) {
-			return false;
-		}
-	}
-	for (const zend_op *op = frame->opline; op <= loop_end; op++) {
-		if (op->opcode == ZEND_JMP || op->opcode == ZEND_JMPZ || op->opcode == ZEND_JMPNZ || op->opcode == ZEND_JMPZ_EX || op->opcode == ZEND_JMPNZ_EX) break;
-		if ((op->result_type == IS_CV && EX_VAR_TO_NUM(op->result.var) >= code->num_args)
-			|| (op->opcode == ZEND_ASSIGN && op->op1_type == IS_CV && EX_VAR_TO_NUM(op->op1.var) >= code->num_args)) {
-			return true;
-		}
-	}
-	return false;
+	return true;
 }
 
 static void tf_take_sample(zend_turbofire_globals *g)
@@ -418,6 +403,35 @@ static tf_mode tf_requested(void)
 	return Z_TYPE_P(mode) == IS_STRING ? tf_parse_mode(Z_STRVAL_P(mode), Z_STRLEN_P(mode)) : tf_parse_mode("?", 1);
 }
 
+static zend_string *tf_request_label(void)
+{
+	const char *method = SG(request_info).request_method;
+	if (!method) {
+		return NULL;
+	}
+	zend_is_auto_global_str(ZEND_STRL("_SERVER"));
+	zval *server = &PG(http_globals)[TRACK_VARS_SERVER];
+	zval *asked = Z_TYPE_P(server) == IS_ARRAY ? zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("REQUEST_URI")) : NULL;
+	const char *uri = asked && Z_TYPE_P(asked) == IS_STRING && Z_STRLEN_P(asked) ? Z_STRVAL_P(asked) : SG(request_info).request_uri;
+	if (!uri) {
+		return NULL;
+	}
+	size_t scheme = strcspn(uri, ":/?");
+	if (strncmp(uri + scheme, "://", 3) == 0) {
+		uri += scheme + 3;
+		uri += strcspn(uri, "/?");
+		if (*uri != '/') {
+			uri = "/";
+		}
+	}
+	smart_str label = {0};
+	smart_str_appends_ex(&label, method, 1);
+	smart_str_appendc_ex(&label, ' ', 1);
+	smart_str_appendl_ex(&label, uri, strcspn(uri, "?"), 1);
+	smart_str_0(&label);
+	return label.s;
+}
+
 static void tf_json_string(smart_str *out, const char *value, size_t length)
 {
 	zval text;
@@ -456,14 +470,8 @@ static void tf_json_function(smart_str *out, const tf_function *function, bool s
 
 static void tf_json_label(smart_str *out)
 {
-	if (SG(request_info).request_method && SG(request_info).request_uri) {
-		smart_str label = {0};
-		smart_str_appends(&label, SG(request_info).request_method);
-		smart_str_appendc(&label, ' ');
-		smart_str_appendl(&label, SG(request_info).request_uri, strcspn(SG(request_info).request_uri, "?"));
-		smart_str_0(&label);
-		tf_json_string(out, ZSTR_VAL(label.s), ZSTR_LEN(label.s));
-		smart_str_free(&label);
+	if (TF(label)) {
+		tf_json_string(out, ZSTR_VAL(TF(label)), ZSTR_LEN(TF(label)));
 		return;
 	}
 	const char *script = SG(request_info).path_translated ? SG(request_info).path_translated : "php";
@@ -588,31 +596,12 @@ static PHP_MSHUTDOWN_FUNCTION(turbofire)
 	return SUCCESS;
 }
 
-static void tf_start(tf_mode mode)
-{
-	if (mode == TF_SAMPLE && tf_jit_loses_values()) {
-		php_log_err("turbofire: cannot sample with opcache's function JIT, use opcache.jit=tracing");
-		return;
-	}
-	zend_hash_init(&TF(function_index), 1024, NULL, NULL, 1);
-	zend_hash_init(&TF(fiber_stacks), 8, NULL, tf_stack_free, 1);
-	TF(started) = mode == TF_SAMPLE ? (tf_sample) { tf_now(), 0, 0 } : tf_measure(TF_GLOBALS());
-	tf_tree_start(&TF(tree), &TF(main_stack), 4096, (uint32_t) MAX(1, MIN(TF(max_nodes), UINT32_MAX - 1)), TF(started));
-	if (mode == TF_TRACE) {
-		TF(active) = true;
-		return;
-	}
-	TF(sampling) = tf_sampler_start(&TF(sampler));
-	if (!TF(sampling)) {
-		php_log_err("turbofire: cannot start the sampler");
-		zend_hash_destroy(&TF(function_index));
-		zend_hash_destroy(&TF(fiber_stacks));
-		free(TF(tree).nodes);
-	}
-}
-
 static void tf_release(void)
 {
+	if (TF(label)) {
+		zend_string_release_ex(TF(label), 1);
+		TF(label) = NULL;
+	}
 	for (uint32_t i = 0; i < TF(function_count); i++) {
 		tf_function *f = &TF(functions)[i];
 		if (f->name) zend_string_release(f->name);
@@ -627,6 +616,28 @@ static void tf_release(void)
 	TF(functions) = NULL;
 	TF(function_count) = TF(function_capacity) = 0;
 	memset(&TF(main_stack), 0, sizeof(tf_stack));
+}
+
+static void tf_start(tf_mode mode)
+{
+	if (mode == TF_SAMPLE && tf_jit_loses_values()) {
+		php_log_err("turbofire: cannot sample with opcache's function JIT, use opcache.jit=tracing");
+		return;
+	}
+	zend_hash_init(&TF(function_index), 1024, NULL, NULL, 1);
+	zend_hash_init(&TF(fiber_stacks), 8, NULL, tf_stack_free, 1);
+	TF(label) = tf_request_label();
+	TF(started) = mode == TF_SAMPLE ? (tf_sample) { tf_now(), 0, 0 } : tf_measure(TF_GLOBALS());
+	tf_tree_start(&TF(tree), &TF(main_stack), 4096, (uint32_t) MAX(1, MIN(TF(max_nodes), UINT32_MAX - 1)), TF(started));
+	if (mode == TF_TRACE) {
+		TF(active) = true;
+		return;
+	}
+	TF(sampling) = tf_sampler_start(&TF(sampler));
+	if (!TF(sampling)) {
+		php_log_err("turbofire: cannot start the sampler");
+		tf_release();
+	}
 }
 
 static void tf_finish(void)

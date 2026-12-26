@@ -1,17 +1,9 @@
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
-const NAMED: Partial<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };
+import { visible } from '@turbofire/profile';
+
+export { visible };
+
 const CHARACTERS = 200;
 const BYTES = 300;
-
-function escape(character: string): string {
-    const code = character.codePointAt(0) ?? 0;
-    const hex = code.toString(16);
-    return NAMED[character] ?? (code < 256 ? `\\x${hex.padStart(2, '0')}` : `\\u{${hex}}`);
-}
-
-export function visible(text: string): string {
-    return text.replace(UNPRINTABLE, escape);
-}
 
 function cost(character: string): number {
     if (character === '`') return 3;

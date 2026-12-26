@@ -1,0 +1,14 @@
+{
+    "detector": {
+        "ignoreRules": [],
+        "ignoreFiles": [],
+        "ignoreValues": [
+            {
+                "rule": "overused-font",
+                "value": "inter",
+                "createdAt": "2026-12-26T19:44:23.635Z",
+                "reason": "Part of the usual profiler layout the user chose on the decision page (canon card, shown in Inter)"
+            }
+        ]
+    }
+}

@@ -196,3 +196,32 @@ describe('run', () => {
         });
     });
 });
+
+describe('report --compare', () => {
+    it('matches the closures and eval code of a script after lines are added above them', () => {
+        const script = `function render() {
+            $outer = function ($x) { $inner = fn () => strlen($x); return $inner(); };
+            $outer("x");
+            eval('$f = function () { return 1; }; $f(); $f();');
+            $object = new class { function go() { return array_map(fn ($v) => $v, [1, 2, 3]); } };
+            $object->go();
+        }
+        render();`;
+        const options = setup(script);
+        const trace = (): string => named(turbofire(['run', 'script.php'], options).stderr)[0] ?? '';
+        const before = trace();
+        writeFileSync(join(options.cwd, 'script.php'), `<?php\n\n\n${script}\n`);
+        const { stdout, status } = turbofire(['report', '--compare', before, trace(), '--json']);
+        expect(status).toBe(0);
+        expect(JSON.parse(stdout)).toMatchObject({
+            newFunctions: 0,
+            goneFunctions: 0,
+            warnings: [],
+            calls: { before: 12, after: 12, difference: 0 },
+            functionCount: { before: 9, after: 9 },
+            rankings: { calls: { differing: 0 } },
+        });
+        const evaluated = Object.entries(calls(before)).find(([name]) => name.startsWith('{closure:') && name.includes("eval()'d code"));
+        expect(evaluated?.[1]).toBe(2);
+    });
+});

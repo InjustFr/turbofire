@@ -6,8 +6,9 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 - `extension/turbofire.c`: PHP hooks, request detection, JSON.
 - `packages/node` (`@turbofire/node`): the Node agent, plain JavaScript loaded with `node --import`, driving V8 through `node:inspector`. Node 22.13 or later, or 24.
 - `verification/`: proofs, accuracy, container journeys. `bench/`: overhead.
-- `packages/profile` (`@turbofire/profile`): checks a profile and derives its figures, for every TypeScript tool. Node 22.13 or later, or 24; `make ts` runs its lint, types and tests.
-- `packages/cli` (`@turbofire/cli`): the `turbofire run` and `turbofire report` commands, run from source without a build. `make test-run` runs `run` against the real extension.
+- `packages/profile` (`@turbofire/profile`): checks a profile, derives its figures and compares two profiles, for every TypeScript tool. Node 22.13 or later, or 24; `make ts` runs its lint, types and tests.
+- `packages/cli` (`@turbofire/cli`): the `turbofire run`, `turbofire report` (`--compare` included), `turbofire open` (the web interface) and `turbofire mcp` (MCP server over stdio for AI assistants) commands, run from source without a build. `make test-run` runs `run` and `mcp` against the real extension.
+- `packages/web` (`@turbofire/web`): the Vue interface served by `open`, built to a git-ignored `dist/` (`npm run build`). The profile is read, analysed, compared, sorted and searched in a web worker. `make journey` drives it in Chromium on profiles made by the extension.
 
 ## Rules
 
@@ -23,6 +24,8 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 ## Profile format `turbofire/1`
 
 One JSON object. Every mode has `format` (`turbofire/1`), `runtime`, `runtimeVersion`, `mode` (`trace` or `sample`), `createdAt` (Unix ms), `label` (script path, or request method and path; `node` for inline code). A reader refuses a mode it does not know.
+
+The order of the nodes is the call order, in both modes: a `trace` node is written at its first call, a `sample` node when a sample first saw it (nodes only the memory sampler saw come after). Readers list functions, callers and callees in that order.
 
 ### `trace` (PHP): measured
 

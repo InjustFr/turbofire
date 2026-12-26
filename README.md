@@ -2,7 +2,7 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee, or, at a much lower cost, estimates the time by sampling. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands work from a clone of this repository. The web interface, comparing profiles and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run`, `report` and `open` commands (the web interface), comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface draws a flame graph on the overview, a call graph of who calls whom, and a full page flame graph with zoom and search, both in time or memory.
 
 ## Use it
 
@@ -21,7 +21,7 @@ npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
 
 `run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
 
-`report <profile>` reads a traced PHP profile (not yet a sampled one) and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
+`report <profile>` reads a PHP or [Node](#node) profile and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (for a traced PHP profile, how much each one raised the peak) and calls. A [sampled](#sampling) PHP profile has no memory and no calls.
 
 | Option | Default | |
 |---|---|---|
@@ -48,6 +48,66 @@ Call counts are exact. Times come from tracing, which adds a small cost to each 
 | `Order::{closure:Order::total():5}` | 1316520 | 41.9 ns | 55.2 ms | 55.2 ms | 0 B | 0 B | `/app/orders.php:5` | `array_map` ×1316520 |
 | `array_map` | 109710 | 982 ns | 52.5 ms | 108 ms | 39.3 MB | 0 B | built in | `Order::total` ×109710 |
 ```
+
+`report --compare <before> <after>` says what a change did between two PHP profiles: totals, then the functions whose self time, inclusive time, memory and calls differ the most, each with the figures before, after and their difference, and the caller whose number of calls changed the most. It takes `--json` and `--limit` too.
+
+```sh
+npx turbofire report --compare /tmp/turbofire/before.json /tmp/turbofire/after.json
+```
+
+An example where the second script renders twice as often, cut to two lines of one ranking:
+
+```markdown
+# Turbofire comparison
+
+- Before: `/app/orders.php`, `php` `8.6.1`, 2026-12-26T17:38:40.353Z
+- After: `/app/orders.php`, `php` `8.6.1`, 2026-12-26T17:38:40.799Z
+
+|  | Before | After | Difference |
+| --- | --- | --- | --- |
+| Total time | 190 ms | 357 ms | +167 ms |
+| Peak memory | 6.78 MB | 6.78 MB | +272 B |
+| Total calls | 1895531 | 3791061 | +1895530 |
+| Functions | 16 | 16 | 0 |
+
+New functions: 0. Gone functions: 0.
+
+Warning: Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: `Order::{closure:Order::total()}`, `array_map`.
+
+Neither profile dropped calls, so call count differences are exact.
+
+Times come from two single runs: differences between them can be noise, so run each version several times before concluding. Tracing adds a small cost to each call.
+
+A time difference marked "noise?" is under a quarter of the smaller value or under a hundredth of the larger total time.
+
+## Self time differences
+
+2 of 16 functions that differ are shown. 7 left out: their difference is small and may be noise.
+
+| Function | Calls | Self | Inclusive | Time/call | Self net memory | Self peak growth | Location | Caller |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Order::{closure:Order::total()}` | 1316520 → 2633040 (+1316520) | 50.4 ms → 95.7 ms (+45.3 ms) | 50.4 ms → 95.7 ms (+45.3 ms) | 38.3 ns → 36.4 ns (-1.92 ns) | 0 B → 0 B (0 B) | 0 B → 0 B (0 B) | `/app/orders.php:7` | `array_map`: calls 1316520 → 2633040 (+1316520), inclusive 50.4 ms → 95.7 ms (+45.3 ms) |
+| `array_map` | 109710 → 219420 (+109710) | 49.5 ms → 91.8 ms (+42.4 ms) | 99.9 ms → 188 ms (+87.7 ms) | 910 ns → 855 ns (-55.5 ns) | 39.3 MB → 78.7 MB (+39.3 MB) | 0 B → 0 B (0 B) | built in | `Order::total`: calls 109710 → 219420 (+109710), inclusive 99.9 ms → 188 ms (+87.7 ms) |
+```
+
+- Call count differences are **exact**, unless a profile dropped calls, which is said.
+- Time differences are **not**: they come from two single runs. A difference under a quarter of the smaller value, or under a hundredth of the larger total time, is marked `noise?` and left out of the time rankings. Larger ones can be noise too, above all on a busy machine: run each version several times before concluding.
+- Functions are matched by name and file, so lines added above them change nothing. Closures of one function share their name and are compared as one group. A renamed or moved function shows as gone and new.
+- Both profiles must come from the same runtime. Sampled Node profiles cannot be compared yet.
+
+### Web interface
+
+Build it once, then open a profile:
+
+```sh
+npm ci
+npm run build
+npx turbofire open /tmp/turbofire/1798299926917-0123456789abcdef.json
+```
+
+`open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled Node profiles open too, their figures marked as estimated; only PHP profiles can be compared.
+
+The server listens on `127.0.0.1` only, refuses any other `Host`, serves nothing but its own files and the `.json` profiles directly in that folder, and the page sends nothing anywhere. It has no password: **while it runs, other programs and other users of the same machine can read the profiles of that folder.** Stop it when you are done, above all on a shared machine.
 
 Without Node, set an environment variable:
 
@@ -96,13 +156,13 @@ What a sampled PHP profile is and is not:
 - Times are **estimates**. There are no call counts and no memory: the profile holds `null`, never 0.
 - Waiting (`sleep`, a query) counts in the function that waits, as in tracing.
 - PHP is only read where it can be interrupted: at the start of a function, at each turn of a loop and after a built-in function. A user function with no loop and no call inside therefore has its time counted in its caller.
-- A long step PHP cannot interrupt (copying a large string) may be counted in the next built-in function called by the same function, or in a function called next if its body starts with a loop that assigns no local variable with `=` before its first branch (arguments aside). Just before `Fiber::suspend()` it counts in the code that resumed the fiber; just before `Generator::next()` or `send()` it may count in the generator.
+- A long step PHP cannot interrupt (copying a large string) may be counted in the next built-in function called by the same function, or in a function called next if its body starts with a loop: PHP cannot tell then whether that loop has already turned. Just before `Fiber::suspend()` it counts in the code that resumed the fiber; just before `Generator::next()` or `send()` it may count in the generator.
 - On PHP 8.4 and later a built-in function has its own time; those PHP runs without a call frame (`strlen`, `in_array` and the like) count in their caller. On PHP 8.3 built-in functions are not charged: their time counts in the function that called them, and one is listed only when it calls PHP code back.
 - Only the innermost 1024 frames of a deeper stack are kept, so such a call path starts in the middle.
 - A sampled web request also pays the "token set" cost below.
 - A forked child writes no profile; its parent's is complete.
 - With opcache's function JIT and register allocation (`opcache.jit=function`), PHP can lose local variables whenever it is interrupted, so sampling refuses to start and says so in the error log. The tracing JIT is fine.
-- `turbofire report` does not read sampled profiles yet.
+- `turbofire report` and `turbofire mcp` read it. `turbofire open` does not yet.
 
 ### Node
 
@@ -134,6 +194,35 @@ curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/stop
 
 With neither `TURBOFIRE_TRACE=1` nor `TURBOFIRE_TOKEN`, the agent does nothing.
 
+`npx turbofire report <profile>` reads it, with the same `--json` and `--limit` options. Every time and memory figure is an estimate, marked `~` (in JSON, its name starts with `estimated`). An example, cut to one ranking:
+
+```markdown
+# Turbofire profile
+
+`/app/app.cjs`, `node` `22.16.0`, 2026-12-26T18:16:30.589Z
+
+Recording length ~209 ms: ~88.3 ms in functions, ~71.5 ms of garbage collection, ~208 µs outside any function, ~48.6 ms idle.
+
+Memory allocated on the JavaScript heap ~115 MB, ~32 KB of it outside any function. Memory outside that heap (`Buffer` contents) is not included.
+
+23 functions.
+
+Times and memory are estimates from sampling: a time sample every 1 ms, and a memory sample every 32 KB allocated on average. A function shown at 0 was not caught by a sample, which does not mean it cost nothing.
+
+Calls were not counted: set TURBOFIRE_COUNTS=1 to count them.
+
+## Hottest by self time
+
+2 of 23 functions.
+
+| Function | Calls | Self | Inclusive | Allocated memory | Location | Main caller |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fib` | not counted | ~44.8 ms | ~44.8 ms | ~0 B | `/app/app.cjs:1` | `module /app/app.cjs` ~44.8 ms |
+| `build` | not counted | ~42.4 ms | ~42.4 ms | ~114 MB | `/app/app.cjs:2` | `module /app/app.cjs` ~42.4 ms |
+```
+
+Node's own and native functions with no self time are left out of the inclusive ranking, so that the module loader does not hide your functions; the report says how many.
+
 What a Node profile is and is not:
 
 - Time and memory are **estimates**, sampled every millisecond and every 32 KiB. A function far shorter than that may not appear.
@@ -146,6 +235,42 @@ What a Node profile is and is not:
 - While recording, `SIGINT` and `SIGTERM` still leave a profile when the program has no handler of its own. Node delivers them between two turns of the event loop, so a program stuck in a loop then needs `SIGKILL`. A handler that ends the program by some other signal than these two leaves none.
 
 Profiles hold function names, file paths and the script path. They never hold arguments, environment values, query strings or the token.
+
+## AI assistants
+
+`turbofire mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio: an assistant reads your profiles by itself, finds why a request is slow, follows the callers to the line where each function is declared, and checks what a change did. It only reads, and only the profile folder.
+
+Run `npm ci` in your clone, then add it to Claude Code, for every project:
+
+```sh
+claude mcp add --scope user turbofire -- /path/to/turbofire/packages/cli/src/turbofire.ts mcp
+```
+
+For other assistants:
+
+```json
+{
+  "mcpServers": {
+    "turbofire": {
+      "command": "/path/to/turbofire/packages/cli/src/turbofire.ts",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Start that file itself, not `node` with it: its first line gives Node the memory a very large profile needs.
+
+| Tool | What it answers |
+|---|---|
+| `list_profiles` | the recent profiles: id, label, date, runtime, mode, total time |
+| `hottest_functions` | the `report` of one profile |
+| `function_detail` | one function with its callers and callees |
+| `compare_profiles` | the `report --compare` of two PHP profiles |
+
+It reads the folder `turbofire run` writes to with the `php` of its PATH and your php.ini, or `/tmp/turbofire` without one. To read another folder, add its absolute path after `mcp` (in JSON, `"args": ["mcp", "/path/to/profiles"]`).
+
+The function names, file paths, labels and file names of your profiles are sent to the assistant, and so to its provider.
 
 ## In Docker
 

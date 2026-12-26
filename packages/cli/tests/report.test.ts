@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { writeProfile, type Entry, type Node } from './profiles.ts';
 import { BIN, turbofire } from './turbofire.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'turbofire-report-'));
@@ -10,33 +11,7 @@ afterAll(() => {
     rmSync(folder, { recursive: true, force: true });
 });
 
-type Entry = [string, string | null, number];
-type Node = [number, number, number, number, number, number];
-
-let written = 0;
-function profile(functions: Entry[], nodes: Node[], header: object = {}): string {
-    const path = join(folder, `${written++}.json`);
-    const time = nodes.reduce((total, node) => total + node[3], 0);
-    writeFileSync(
-        path,
-        JSON.stringify({
-            format: 'turbofire/1',
-            runtime: 'php',
-            runtimeVersion: '8.6.1',
-            mode: 'trace',
-            createdAt: 0,
-            label: '/app/run.php',
-            time,
-            peakMemory: 2048,
-            droppedCalls: 0,
-            outside: [0, 0, 0],
-            functions,
-            nodes,
-            ...header,
-        }),
-    );
-    return path;
-}
+const profile = (functions: Entry[], nodes: Node[], header?: object): string => writeProfile(folder, functions, nodes, header);
 
 function json(args: string[]): Record<string, never> {
     const { stdout, stderr, status } = turbofire(['report', ...args, '--json']);
@@ -113,6 +88,7 @@ describe('report', () => {
         expect(rows).toHaveLength(12);
         for (const row of rows) expect(row.match(/(?<!\\)\|/g)).toHaveLength(10);
         expect(stdout).toContain('``a\\|b`<x>[y](z)*\\\\n# h\\x1b\\x7f\\x9b\\u{202e}\\u{2028}\\x00\\``');
+        expect(stdout).toContain('\n\n``a|b`<x>[y](z)*\\\\n# h\\x1b\\x7f\\x9b\\u{202e}\\u{2028}\\x00\\``, `php`');
     });
 
     it.each(['x', '\u{1F600}', '<', '"', '\\', '|', '\u0001', '`'])('stays under 64 KB and shortens long %j texts', (character) => {
@@ -159,13 +135,6 @@ describe('report', () => {
         expect(stderr).toBe(`turbofire: cannot read ${folder}/bad\\x1b.json: format: this format is not supported, expected turbofire/1\n`);
     });
 
-    it('refuses a sampled profile', () => {
-        const sample = { mode: 'sample', counts: false, idle: 0, timeInterval: 1, memoryInterval: 1, outside: [0, 0] };
-        const { stdout, stderr, status } = turbofire(['report', profile([], [], sample)]);
-        expect([status, stdout]).toEqual([1, '']);
-        expect(stderr).toContain('mode: sampled profiles cannot be reported yet');
-    });
-
     it('stays quiet when its output is closed early', () => {
         const functions = Array.from({ length: 3000 }, (_, index): Entry => [`f${index}`, null, 0]);
         const path = profile(functions, functions.map((_, index): Node => [-1, index, 1, 1, 0, 0]));
@@ -181,6 +150,7 @@ describe('usage', () => {
             expect([status, stderr]).toEqual([0, '']);
             expect(stdout).toContain('turbofire run <script.php> [args]');
             expect(stdout).toContain('--limit <n>');
+            expect(stdout).toContain('turbofire report --compare <before> <after>');
         }
     });
 
@@ -192,6 +162,11 @@ describe('usage', () => {
         [['run', '--fast', 'a.php']],
         [['report']],
         [['report', 'a', 'b']],
+        [['report', '--compare']],
+        [['report', '--compare', 'a']],
+        [['report', 'a', '--compare']],
+        [['report', '--compare', 'a', 'b', 'c']],
+        [['report', '--compare', 'a', 'b', '--limit', '0']],
         [['report', 'a', '--colour']],
         [['report', 'a', '--limit', '0']],
         [['report', 'a', '--limit', '1.5']],

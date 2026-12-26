@@ -45,6 +45,18 @@ function createTree() {
     };
 }
 
+function bySight(roots, childrenOf) {
+    const found = [];
+    const pending = roots.map((node) => [node, null]);
+    while (pending.length > 0) {
+        const [node, parent] = pending.pop();
+        if (isAgent(node.callFrame.url)) continue;
+        found.push([node, parent]);
+        for (const child of childrenOf(node)) pending.push([child, node]);
+    }
+    return found.sort(([a], [b]) => a.id - b.id);
+}
+
 function addTimes(tree, { nodes, samples = [], timeDeltas = [], startTime, endTime }) {
     const self = new Map();
     let sampled = 0;
@@ -55,18 +67,18 @@ function addTimes(tree, { nodes, samples = [], timeDeltas = [], startTime, endTi
     });
     const byId = new Map(nodes.map((node) => [node.id, node]));
     const totals = { idle: 0, outside: Math.max(0, endTime - startTime - sampled) * 1000 };
-    const pending = (nodes[0]?.children ?? []).map((id) => [byId.get(id), -1]);
-    while (pending.length > 0) {
-        const [node, parent] = pending.pop();
+    const childrenOf = (node) => (node.children ?? []).map((id) => byId.get(id));
+    const roots = nodes[0] ? childrenOf(nodes[0]) : [];
+    const indexOf = new Map();
+    for (const [node, caller] of bySight(roots, childrenOf)) {
         const { callFrame } = node;
-        if (isAgent(callFrame.url)) continue;
         const time = (self.get(node.id) ?? 0) * 1000;
-        if (parent === -1 && callFrame.functionName === '(idle)') totals.idle += time;
-        else if (parent === -1 && callFrame.functionName === '(program)') totals.outside += time;
+        if (caller === null && callFrame.functionName === '(idle)') totals.idle += time;
+        else if (caller === null && callFrame.functionName === '(program)') totals.outside += time;
         else {
-            const index = tree.child(parent, callFrame);
+            const index = tree.child(caller === null ? -1 : indexOf.get(caller), callFrame);
             tree.nodes[index].time += time;
-            for (const id of node.children ?? []) pending.push([byId.get(id), index]);
+            indexOf.set(node, index);
         }
     }
     return totals;
@@ -74,19 +86,17 @@ function addTimes(tree, { nodes, samples = [], timeDeltas = [], startTime, endTi
 
 function addMemory(tree, head) {
     let outside = Math.round(head.selfSize);
-    const pending = head.children.map((node) => [node, -1]);
-    while (pending.length > 0) {
-        const [node, parent] = pending.pop();
+    const indexOf = new Map();
+    for (const [node, caller] of bySight(head.children, (node) => node.children)) {
         const { callFrame } = node;
-        if (isAgent(callFrame.url)) continue;
         const native = callFrame.scriptId === '0' && /^(\(.*\))?$/.test(callFrame.functionName);
-        if (parent === -1 && native && node.children.length === 0) {
+        if (caller === null && native && node.children.length === 0) {
             outside += Math.round(node.selfSize);
             continue;
         }
-        const index = tree.child(parent, callFrame);
+        const index = tree.child(caller === null ? -1 : indexOf.get(caller), callFrame);
         tree.nodes[index].memory += Math.round(node.selfSize);
-        for (const child of node.children) pending.push([child, index]);
+        indexOf.set(node, index);
     }
     return outside;
 }

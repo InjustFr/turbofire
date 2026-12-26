@@ -61,6 +61,8 @@ cat >"$work/project/public/index.php" <<'P'
 <?php
 function turbofire_page(): string { return strrev('egap'); }
 echo turbofire_page();
+$_SERVER['REQUEST_URI'] = '/changed';
+$_SERVER['REQUEST_METHOD'] = 'PUT';
 P
 cat >"$work/project/public/worker.php" <<'P'
 <?php
@@ -140,6 +142,12 @@ start(){
   die "the $flavor server does not answer on $scheme"
 }
 stop(){ command docker rm -f "$container" >/dev/null; }
+labelled(){
+  local want=$1; shift
+  rm -f "$work/project/profiles"/*.json
+  get -H "X-Turbofire: $token" "$@" >/dev/null; expect "a request for ${*: -1} records one profile" 1
+  grep -qF "\"label\":\"$want\"," "$work/project/profiles"/*.json; check $? "its label is $want"
+}
 
 start "$token"
 [ "$(command docker inspect -f '{{.Config.User}}' "$container")" = "$(id -u):$(id -g)" ]; check $? "the server runs as the host user and answers on $scheme"
@@ -149,6 +157,17 @@ get -H "X-Turbofire: $token" "$url/" >/dev/null; expect "the token records one p
 profile=$(find "$work/project/profiles" -name '*.json' | head -1)
 [ -n "$profile" ] && grep -q '"turbofire_page"' "$profile" && [ "$(ls -l "$profile" | cut -c1-10)" = -rw------- ]
 check $? "the host user reads the profile, mode 0600"
+labelled 'GET /slow-page' "$url/slow-page?q=hidden"
+labelled 'GET /other%20page' "$url/other%20page"
+if [ $flavor = fpm ]; then
+  labelled 'GET /abs' --param 'REQUEST_URI=http://user:pw@host/abs?q=x' "$url/slow-page"
+  labelled 'GET /' --param 'REQUEST_URI=https://host' "$url/slow-page"
+  labelled 'GET /' --param 'REQUEST_URI=http://host?q=x' "$url/slow-page"
+  labelled 'GET //a/b' --param 'REQUEST_URI=//a/b?q=x' "$url/slow-page"
+  labelled 'GET /a/http://b' --param 'REQUEST_URI=/a/http://b' "$url/slow-page"
+  labelled 'GET /index.php' --param 'REQUEST_URI=' "$url/slow-page"
+  labelled 'GET /index.php' --param 'REQUEST_URI' "$url/slow-page"
+fi
 stop
 
 for value in unset ''; do

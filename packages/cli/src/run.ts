@@ -34,16 +34,29 @@ function prepare(script: string): { options: string[]; folder: string; binary: s
     const stats = statSync(script, { throwIfNoEntry: false });
     if (stats?.isDirectory()) throw new Refusal(`${script}: it is a folder, not a script`);
     if (!stats?.isFile()) throw new Refusal(`${script}: no such script file`);
+    const { options, loaded, folder, binary } = detect();
+    if (!loaded) {
+        throw new Refusal(`the Turbofire extension is not loadable by this php; build it with: make extension (run it in ${REPOSITORY})`);
+    }
+    return { options, folder, binary };
+}
+
+function detect() {
     const options: string[] = [];
     let [loaded, folder, binary] = probe(options);
     if (!loaded) {
         options.push('-d', `extension=${EXTENSION}`);
         [loaded, folder, binary] = probe(options);
     }
-    if (!loaded) {
-        throw new Refusal(`the Turbofire extension is not loadable by this php; build it with: make extension (run it in ${REPOSITORY})`);
+    return { options, loaded, folder: resolve((loaded && folder) || '/tmp/turbofire'), binary };
+}
+
+export function profileFolder(): string {
+    try {
+        return detect().folder;
+    } catch {
+        return '/tmp/turbofire';
     }
-    return { options, folder: resolve(folder || '/tmp/turbofire'), binary };
 }
 
 function privateFolder(folder: string): string {
@@ -136,7 +149,7 @@ export async function run(script: string, args: string[]): Promise<number> {
         if (profiles.length === 0) say(`no profile was written in ${folder} (script killed, or folder full or not writable)`);
         for (const profile of profiles) {
             say(`profile: ${profile}`);
-            if (process.env['TURBOFIRE_MODE'] !== 'sample') say(`read it with: turbofire report ${quoted(profile)}`);
+            say(`read it with: turbofire report ${quoted(profile)}`);
         }
         return code;
     } catch (error) {

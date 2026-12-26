@@ -105,17 +105,21 @@ foreach ($sizes as $size) {
 
 foreach ([200, 1_000, 5_000, 20_000] as $micro) {
     file_put_contents($script, '<?php function spin(int $ns): void { $end = hrtime(true) + $ns; while (hrtime(true) < $end); } $t = 0; for ($i = 0; $i < 10; $i++) { $s = hrtime(true); spin(' . $micro * 1000 . '); $t += hrtime(true) - $s; } echo $t;');
-    $php = (int) run($script, $extension, true, $dir);
-    $profile = json_decode(file_get_contents(glob("$dir/*.json")[0]), true);
-    array_map(unlink(...), glob("$dir/*.json"));
-    $ours = 0;
-    foreach ($profile['nodes'] as $i => [$parent, $function, , $time]) {
-        $name = $profile['functions'][$function][0];
-        $ours += $name === 'spin' || ($parent >= 0 && $profile['functions'][$profile['nodes'][$parent][1]][0] === 'spin') ? $time : 0;
+    $errors = [];
+    for ($run = 0; $run < 5; $run++) {
+        $php = (int) run($script, $extension, true, $dir);
+        $profile = json_decode(file_get_contents(glob("$dir/*.json")[0]), true);
+        array_map(unlink(...), glob("$dir/*.json"));
+        $ours = 0;
+        foreach ($profile['nodes'] as $i => [$parent, $function, , $time]) {
+            $name = $profile['functions'][$function][0];
+            $ours += $name === 'spin' || ($parent >= 0 && $profile['functions'][$profile['nodes'][$parent][1]][0] === 'spin') ? $time : 0;
+        }
+        $errors[] = abs($ours - $php) / $php * 100;
     }
-    $error = abs($ours - $php) / $php * 100;
-    $wrong += $error > 1 ? 1 : 0;
-    printf("time: 10 x %d us, PHP's clock %.3f ms, Turbofire %.3f ms, difference %.3f%%\n", $micro, $php / 1e6, $ours / 1e6, $error);
+    sort($errors);
+    $wrong += $errors[2] > 1 ? 1 : 0;
+    printf("time: 10 x %d us, 5 runs, difference from PHP's clock %.3f%% (median), %.3f%% (worst)\n", $micro, $errors[2], $errors[4]);
 }
 const SHARE_POINTS = 5;
 

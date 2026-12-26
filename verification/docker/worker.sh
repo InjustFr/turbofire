@@ -3,7 +3,11 @@ bash /verify/extension.sh >/tmp/build.log 2>&1 || { cat /tmp/build.log; exit 1; 
 mkdir -p /site && cat > /site/index.php <<'P'
 <?php
 function work(string $id): string { $end = hrtime(true) + 50_000_000; while (hrtime(true) < $end); return strrev($id); }
-$handler = function () { echo work($_GET['id'] ?? 'none'); };
+$handler = function () {
+    echo work($_GET['id'] ?? 'none');
+    $_SERVER['REQUEST_URI'] = '/changed';
+    $_SERVER['REQUEST_METHOD'] = 'PUT';
+};
 while (frankenphp_handle_request($handler)) {}
 P
 cat > /site/plain.php <<'P'
@@ -62,6 +66,16 @@ grep -q "\"${mine}_work\"" "$file" && [ "$(grep -oE '[a-z_]+_work"' "$file" | so
 done
 check $own "each profile holds only the functions of its own request"
 [ "$(grep -l '"mode":"sample"' /tmp/profiles/*.json | wc -l)" = 4 ]; check $? "four of them are samples"
+labelled(){
+  local want=$1 newest; shift
+  rm -f /tmp/profiles/*.json
+  get -H 'X-Turbofire: secret' "$@" >/dev/null; expect "a worker request for ${*: -1} records one profile" 1
+  newest=$(ls /tmp/profiles/*.json)
+  grep -qF "\"label\":\"$want\"," "$newest" && echo "ok    its label is $want" || { echo "WRONG its label is not $want: $(grep -o '"label":"[^"]*"' "$newest")"; fail=1; }
+}
+labelled 'GET /slow-page' "localhost:8099/slow-page?q=hidden"
+labelled 'POST /other-page' -d x=1 localhost:8099/other-page
+rm -f /tmp/profiles/*.json
 kill $server; wait $server || fail=1
-expect "shutdown records nothing" 8
+expect "shutdown records nothing" 0
 exit $fail
