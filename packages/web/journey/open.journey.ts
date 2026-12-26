@@ -164,12 +164,12 @@ test('a broken file says why and leads back to the list', async ({ page }) => {
     await expect(headline(page)).toHaveText('Recent profiles');
 });
 
-test.describe('in French', () => {
+test.describe('in a French browser', () => {
     test.use({ locale: 'fr-FR' });
 
-    test('speaks French', async ({ page }) => {
+    test('stays in English', async ({ page }) => {
         await page.goto(address);
-        await expect(headline(page)).toContainText('matches prend');
-        await expect(page.getByRole('link', { name: 'Comparer' })).toBeVisible();
+        await expect(headline(page)).toContainText('matches takes');
+        await expect(page.getByRole('link', { name: 'Compare' })).toBeVisible();
     });
 });

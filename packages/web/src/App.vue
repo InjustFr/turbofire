@@ -8,12 +8,11 @@ import { reading } from './application/useReading.ts';
 import { keepEnd } from './domain/format.ts';
 import { useFormat } from './presentation/useFormat.ts';
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const { date } = useFormat();
 const address = useAddress();
 const route = useRoute();
 const main = ref<HTMLElement>();
-document.documentElement.lang = locale.value;
 
 const tabs = computed(() => {
     const query: Record<string, string> = address.profile.value === '' ? {} : { profile: address.profile.value };

@@ -33,7 +33,7 @@ Used next to an editor and a terminal, on localhost. A profile is one JSON file 
 - Node figures will be sampled and must be labelled as such.
 - A profile can hold up to a million nodes.
 - No account, no hosted service, nothing sent anywhere.
-- English and French.
+- English only.
 
 ## Evidence on Hand
 

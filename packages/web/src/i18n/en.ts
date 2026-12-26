@@ -154,5 +154,3 @@ export const en = {
     },
     units: { ns: 'ns', us: 'µs', ms: 'ms', s: 's', b: 'B', kb: 'KB', mb: 'MB', unknownDate: 'date unknown' },
 };
-
-export type Messages = typeof en;

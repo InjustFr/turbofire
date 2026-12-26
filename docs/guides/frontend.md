@@ -1,6 +1,6 @@
 # Interface rules
 
-Vue 3, `<script setup lang="ts">`, Reka UI for interactive widgets, Lucide icons, vue-i18n (English and French).
+Vue 3, `<script setup lang="ts">`, Reka UI for interactive widgets, Lucide icons, vue-i18n (English only).
 
 ## Layers
 
@@ -28,7 +28,7 @@ ESLint enforces the directions. Pages are thin: layout, components, composables,
 - Filters, sort and selected function live in the URL.
 - Data tables go through one `DataTable`: one figure per column, numbers right-aligned and tabular, an empty cell stays blank.
 - A failed load shows a retry, never an empty page. An empty list says what to do next.
-- No hardcoded text; numbers and units follow the language.
+- No hardcoded text; numbers and dates are written in English whatever the browser.
 - Everything works with the keyboard, graphs included, and respects reduced motion.
 
 ## Before a pull request
