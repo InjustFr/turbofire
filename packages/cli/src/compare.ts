@@ -1,6 +1,6 @@
 import { compare, inflated, type FunctionChange, type Profile, type TimeChange } from '@turbofire/profile';
 import { code, comparisonMarkdown } from './markdown.ts';
-import { inflatedWarning, isoDate, load, order, unreadable, type Ranking } from './report.ts';
+import { inflatedWarning, load, order, origin, unreadable, type Ranking } from './report.ts';
 import { shorten, visible } from './text.ts';
 
 const RANKINGS: Record<Ranking, (entry: FunctionChange) => FunctionChange['calls'] | TimeChange> = {
@@ -98,14 +98,7 @@ export function comparisonFacts(before: Profile, after: Profile, limit: number) 
         ReturnType<typeof rank>
     >;
 
-    const sideOf = (profile: Profile, dropped: number) => ({
-        label: shorten(profile.label, 'ends'),
-        runtime: shorten(profile.runtime, 'ends'),
-        runtimeVersion: shorten(profile.runtimeVersion, 'ends'),
-        createdAtUnixMs: profile.createdAt,
-        date: isoDate(profile.createdAt),
-        droppedCalls: dropped,
-    });
+    const sideOf = (profile: Profile, dropped: number) => ({ ...origin(profile), droppedCalls: dropped });
     const first = sideOf(before, droppedCalls.before);
     const second = sideOf(after, droppedCalls.after);
 

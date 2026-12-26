@@ -27,10 +27,10 @@ function scaled(value: number, step: number, units: [string, ...string[]]): stri
     return `${Number(amount.toFixed(Math.abs(amount) < 10 ? 2 : Math.abs(amount) < 100 ? 1 : 0))} ${units[unit] ?? units[0]}`;
 }
 
-const duration = (ns: number): string => scaled(ns, 1000, ['ns', 'µs', 'ms', 's']);
-const size = (bytes: number): string => scaled(bytes, 1024, ['B', 'KB', 'MB']);
+export const duration = (ns: number): string => scaled(ns, 1000, ['ns', 'µs', 'ms', 's']);
+export const size = (bytes: number): string => scaled(bytes, 1024, ['B', 'KB', 'MB']);
 
-function row(cells: (string | number)[]): string {
+export function row(cells: (string | number)[]): string {
     return `| ${cells.join(' | ')} |`;
 }
 
@@ -53,10 +53,14 @@ function cells(line: Line): (string | number)[] {
     ];
 }
 
+export function identity({ label, runtime, runtimeVersion, date }: Pick<Facts, 'label' | 'runtime' | 'runtimeVersion' | 'date'>): string {
+    return `${code(label)}, ${code(runtime)} ${code(runtimeVersion)}, ${date === 'unknown' ? 'date unknown' : date}`;
+}
+
 export function markdown(facts: Facts): string {
     const parts = [
         '# Turbofire profile',
-        `${code(facts.label)}, ${code(facts.runtime)} ${code(facts.runtimeVersion)}, ${facts.date === 'unknown' ? 'date unknown' : facts.date}`,
+        identity(facts),
         `Total time ${duration(facts.timeNs)}, peak memory ${size(facts.peakMemoryBytes)}, ${facts.calls} calls, ${facts.functionCount} functions.`,
         facts.note,
         ...facts.warnings.map((warning) => `Warning: ${warning}`),
@@ -142,11 +146,9 @@ export function comparisonMarkdown(facts: ComparisonFacts): string {
         ['Total calls', facts.calls, count],
         ['Functions', facts.functionCount, count],
     ];
-    const sideLine = (name: string, { label, runtime, runtimeVersion, date }: ComparisonFacts['before']): string =>
-        `- ${name}: ${code(label)}, ${code(runtime)} ${code(runtimeVersion)}, ${date === 'unknown' ? 'date unknown' : date}`;
     const parts = [
         '# Turbofire comparison',
-        [sideLine('Before', facts.before), sideLine('After', facts.after)].join('\n'),
+        [`- Before: ${identity(facts.before)}`, `- After: ${identity(facts.after)}`].join('\n'),
         [
             row(['', 'Before', 'After', 'Difference']),
             row(['---', '---', '---', '---']),
