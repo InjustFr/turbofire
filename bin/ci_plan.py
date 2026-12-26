@@ -7,8 +7,10 @@ import sys
 EXTENSION = ["extension/*", "Makefile"]
 PHPS = ["8.3-cli", "8.4-cli", "8.5-cli", "8.5-zts", "8.6-cli", "8.6-zts"]
 TYPESCRIPT = ["packages/*", "package.json", "package-lock.json", "tsconfig.base.json", "eslint.config.js", "Makefile"]
+IMAGES = ["php:8.3-cli", "php:8.6-zts", "php:8.5-cli-alpine", "dunglas/frankenphp:1-php8.3"]
 JOBS = {
     **{"PHP " + php: ("docker", "make test-image PHP_IMAGE=php:" + php, EXTENSION + ["verification/docker/extension.sh"]) for php in PHPS},
+    **{"Image " + image: ("docker", "make image BASE_IMAGE=" + image, EXTENSION + ["README.md", "verification/image.sh"]) for image in IMAGES},
     "FrankenPHP workers": ("docker", "make worker", EXTENSION + ["verification/docker/*"]),
     "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
     "TypeScript": ("node", "make ts", TYPESCRIPT),
@@ -28,7 +30,10 @@ def plan(changed):
 
 
 def self_test():
-    assert plan(["README.md", "docs/guides/frontend.md"])["test"] == []
+    images = ["Image " + image for image in IMAGES]
+    assert plan(["README.md", "docs/guides/frontend.md"])["test"] == images
+    assert plan(["verification/image.sh"])["test"] == images
+    assert plan(["CONTRIBUTING.md", "docs/guides/frontend.md"])["test"] == []
     assert plan(["extension/engine.h"])["test"] == [name for name in JOBS if name != "TypeScript"]
     assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]
     assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript"]
