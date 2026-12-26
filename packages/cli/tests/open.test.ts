@@ -2,8 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, u
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { address, listing, serve } from '../src/open.ts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { address, listing, open, serve } from '../src/open.ts';
 import { writeProfile } from './profiles.ts';
 import { turbofire } from './turbofire.ts';
 
@@ -113,16 +113,16 @@ describe('the list of open', () => {
 
 describe('open with a listening address', () => {
     it('answers the Host 127.0.0.1 with any port, and no other', async () => {
-        const open = await serve(folder, dist, undefined, { host: '0.0.0.0', port: 0 });
+        const running = await serve(folder, dist, undefined, { host: '0.0.0.0', port: 0 });
         try {
-            expect(open.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
-            for (const host of ['127.0.0.1', '127.0.0.1:1234']) expect((await get('/api/profiles', { host, from: open })).status).toBe(200);
+            expect(running.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+            for (const host of ['127.0.0.1', '127.0.0.1:1234']) expect((await get('/api/profiles', { host, from: running })).status).toBe(200);
             for (const host of ['evil.example:7227', 'localhost:7227', '0.0.0.0:7227', 'interface:7227', '127.0.0.1.evil.example']) {
-                const answer = await get(`/api/profiles/${good}`, { host, from: open });
+                const answer = await get(`/api/profiles/${good}`, { host, from: running });
                 expect([answer.status, answer.body]).toEqual([421, 'unknown host']);
             }
         } finally {
-            open.server.close();
+            running.server.close();
         }
     });
 
@@ -137,30 +137,35 @@ describe('open with a listening address', () => {
     it.each([
         [['open', '--listen'], 2, 'Usage:'],
         [['open', '--listen', 'localhost:1'], 2, '--listen needs'],
-        [['open', '--listen', '192.0.2.1:0'], 1, 'turbofire: cannot listen on 192.0.2.1:0: this machine has no such address\n'],
     ])('refuses %j', (args, code, message) => {
         const { status, stderr } = turbofire(args, { cwd: root });
-        if (status === 1 && stderr.includes('not built')) return;
         expect(status).toBe(code);
         expect(stderr).toContain(message);
     });
 
-    it('says a taken port in one line', () => {
-        const { port } = new URL(served.url);
-        const { status, stderr } = turbofire(['open', '--listen', `127.0.0.1:${port}`], { cwd: root, timeout: 20000 });
-        if (!stderr.includes('not built')) expect([status, stderr]).toEqual([1, `turbofire: cannot listen on 127.0.0.1:${port}: the port is taken\n`]);
+    it.each([
+        ['192.0.2.1', () => 0, 'this machine has no such address'],
+        ['127.0.0.1', () => Number(new URL(served.url).port), 'the port is taken'],
+    ])('says in one line why it cannot listen on %s', async (host, port, reason) => {
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        try {
+            expect(await open(undefined, { host, port: port() }, dist)).toBe(1);
+            expect(stderr.mock.calls).toEqual([[`turbofire: cannot listen on ${host}:${port()}: ${reason}\n`]]);
+        } finally {
+            stderr.mockRestore();
+        }
     });
 
     it.skipIf(process.getuid?.() === 0)('says why a folder cannot be read', async () => {
         const closed = join(root, 'closed');
         mkdirSync(closed, { mode: 0o000 });
-        const open = await serve(closed, dist);
+        const running = await serve(closed, dist);
         try {
-            const answer = await get('/api/profiles', { from: open });
+            const answer = await get('/api/profiles', { from: running });
             expect([answer.status, answer.body]).toEqual([403, 'permission denied']);
             expect(listing(join(root, 'nowhere'))).toEqual({ total: 0, profiles: [] });
         } finally {
-            open.server.close();
+            running.server.close();
             chmodSync(closed, 0o700);
         }
     });
