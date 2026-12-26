@@ -15,7 +15,7 @@ JOBS = {
     "TypeScript": ("node", "make ts", TYPESCRIPT),
     "Run command": ("php node", "make test-run", EXTENSION + COMMAND_LINE),
 }
-READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py"]
+READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py", "bin/once.py"]
 
 
 def matches(path, globs):
