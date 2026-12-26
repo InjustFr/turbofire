@@ -16,7 +16,7 @@ Developers new to profiling: they have a slow page or script and no profiling ha
 
 ## Product Purpose
 
-Find the cause of one slow request. Success is reaching the guilty function and the code that calls it, quickly, from an opened profile. Comparing two profiles and handing a report to an assistant support that job.
+Two jobs. First, find the cause of one slow request: from an opened profile, reach the guilty function and the code that calls it, quickly. Second, compare two profiles: see what a change made slower, faster, heavier or called more often. Handing a report to an assistant supports both.
 
 ## Positioning
 
