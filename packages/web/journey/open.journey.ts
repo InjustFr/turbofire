@@ -75,23 +75,34 @@ test.afterEach(() => {
 });
 
 const headline = (page: Page) => page.getByRole('heading', { level: 1 });
+const say = (page: Page) => page.locator('.say');
 const firstRow = (page: Page) => page.locator('tbody tr').first();
+const names = (page: Page) => page.locator('tbody td[data-column="name"] a');
+const figure = (page: Page) => page.getByLabel('Main figures').getByRole('link', { name: 'matches' });
+const block = (page: Page, name: string) => page.getByRole('region', { name: 'Flame graph' }).getByRole('button', { name: new RegExp(`^${name}:`) });
 
 async function compared(page: Page): Promise<void> {
+    await expect(page.locator('.verdict')).toContainText(/Faster by .+Largest change: matches/);
     await expect(page.getByRole('row', { name: /^Calls/ })).toContainText('-20,000');
     await expect(page.getByText('Neither profile dropped calls, so call count differences are exact.')).toBeVisible();
 }
 
 test('from the overview to the guilty function and a comparison', async ({ page }) => {
     await page.goto(address);
-    await expect(headline(page)).toContainText('matches takes');
-    await expect(headline(page)).toContainText('40,000');
-    await expect(page.getByText('priceFor makes all of those calls.')).toBeVisible();
-    await expect(firstRow(page)).toBeInViewport();
+    await expect(headline(page)).toContainText('orders.php');
+    await expect(say(page)).toContainText('matches takes');
+    await expect(say(page)).toContainText('40,000');
+    await expect(say(page)).toContainText('priceFor makes all of those calls.');
+    await expect(names(page)).toHaveText(['orders.php', 'show', 'priceFor', 'matches']);
 
-    await page.getByRole('region', { name: 'Slow path' }).getByRole('link', { name: 'matches' }).click();
+    await figure(page).click();
     await expect(headline(page)).toHaveText('matches');
     await expect(page.locator('code')).toContainText('orders.php:2');
+    await expect(page.locator('.detail__stack li')).toHaveText(['orders.php', 'show', 'priceFor', 'matches']);
+    await page.goBack();
+
+    await block(page, 'matches').click();
+    await expect(headline(page)).toHaveText('matches');
     await page.goBack();
 
     await page.getByRole('button', { name: 'Calls', exact: true }).click();
@@ -99,8 +110,11 @@ test('from the overview to the guilty function and a comparison', async ({ page 
     await expect(firstRow(page)).toContainText('40,000');
     await page.reload();
     await expect(page.getByRole('columnheader', { name: 'Calls' })).toHaveAttribute('aria-sort', 'descending');
+    await page.getByRole('button', { name: 'Call order' }).click();
+    await expect(page.getByRole('button', { name: 'Call order' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(names(page).first()).toHaveText('orders.php');
 
-    await firstRow(page).getByRole('link').first().click();
+    await names(page).last().click();
     const callers = page.locator('.detail__callers');
     await expect(callers).toContainText('priceFor');
     await expect(callers).toContainText('40,000');
@@ -114,7 +128,7 @@ test('from the overview to the guilty function and a comparison', async ({ page 
 async function press(page: Page, name: string, role: 'link' | 'button', within = 'body'): Promise<void> {
     const wanted = page.locator(within).getByRole(role, { name, exact: true }).first();
     await expect(wanted).toBeVisible();
-    for (let step = 0; step < 80; step++) {
+    for (let step = 0; step < 120; step++) {
         if (await wanted.evaluate((element) => element === document.activeElement)) {
             await page.keyboard.press('Enter');
             return;
@@ -126,12 +140,29 @@ async function press(page: Page, name: string, role: 'link' | 'button', within =
 
 test('the same path with the keyboard only', async ({ page }) => {
     await page.goto(address);
-    await expect(headline(page)).toContainText('matches takes');
-    await press(page, 'matches', 'link', '.route');
+    await expect(say(page)).toContainText('matches takes');
+    await press(page, 'matches', 'link', '.cards');
     await expect(headline(page)).toHaveText('matches');
     await press(page, 'Overview', 'link');
+
+    const entry = block(page, 'orders.php');
+    for (let step = 0; step < 40 && !(await entry.evaluate((element) => element === document.activeElement)); step++) {
+        await page.keyboard.press('Tab');
+    }
+    await expect(entry).toBeFocused();
+    for (let level = 0; level < 3; level++) await page.keyboard.press('ArrowDown');
+    await expect(block(page, 'matches')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(block(page, 'priceFor')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(headline(page)).toHaveText('matches');
+    await press(page, 'Overview', 'link');
+
     await press(page, 'Calls', 'button');
     await expect(firstRow(page)).toContainText('40,000');
+    await press(page, 'Call order', 'button');
+    await expect(names(page).first()).toHaveText('orders.php');
     await press(page, 'matches', 'link', 'tbody');
     await expect(page.locator('.detail__callers')).toContainText('priceFor');
     await press(page, 'Compare', 'link');
@@ -169,7 +200,7 @@ test.describe('in a French browser', () => {
 
     test('stays in English', async ({ page }) => {
         await page.goto(address);
-        await expect(headline(page)).toContainText('matches takes');
+        await expect(say(page)).toContainText('matches takes');
         await expect(page.getByRole('link', { name: 'Compare' })).toBeVisible();
     });
 });

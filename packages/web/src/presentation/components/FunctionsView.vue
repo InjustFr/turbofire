@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, watchEffect } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import { reading } from '../../application/useReading.ts';
@@ -7,6 +7,7 @@ import { useWorker } from '../../application/useWorker.ts';
 import { useFormat } from '../useFormat.ts';
 import FunctionTable from './FunctionTable.vue';
 import LoadState from './LoadState.vue';
+import NoteLine from './NoteLine.vue';
 import PagerBar from './PagerBar.vue';
 import WarningNotes from './WarningNotes.vue';
 
@@ -29,6 +30,13 @@ watchEffect(() => {
     if (data.value) reading.value = data.value.summary;
 });
 
+const nothing = computed(() => {
+    const summary = data.value?.summary;
+    if (!summary) return '';
+    if (summary.functionCount === 0) return t('say.empty');
+    return summary.time === 0 ? t('say.noTime') : '';
+});
+
 const field = ref<HTMLInputElement>();
 
 function clear(): void {
@@ -43,42 +51,37 @@ function typed(): void {
 
 <template>
     <LoadState v-if="!data" :loading="loading" :failure="failure" @retry="retry" />
-    <section v-else class="functions" :aria-busy="loading">
-        <h1 class="functions__title">{{ t('table.title') }}</h1>
+    <section v-else :aria-busy="loading">
+        <h1>{{ t('table.title') }}</h1>
         <WarningNotes :summary="data.summary" :inflated="[]" />
-        <p class="functions__search">
-            <label>
-                {{ t('table.search') }}
-                <input ref="field" v-model="search" class="input" type="search" @input="typed" />
-            </label>
-            <span role="status">{{ t('table.found', { count: count(data.table.total) }, data.table.total) }}</span>
-        </p>
-        <p v-if="data.table.total === 0 && data.summary.functionCount === 0">{{ t('say.empty') }}</p>
-        <p v-else-if="data.table.total === 0">
-            {{ t('table.none') }}
-            <button type="button" class="button" @click="clear">{{ t('table.clear') }}</button>
-        </p>
+        <p v-if="nothing">{{ nothing }}</p>
         <template v-else>
-            <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="null" />
-            <PagerBar :page="data.table.page" :pages="data.table.pages" @go="(page) => address.change({ page })" />
+            <NoteLine v-if="data.summary.sampled && address.sort.value === 'call'">{{ t('order.sampled') }}</NoteLine>
+            <p class="search">
+                <label>
+                    {{ t('table.search') }}
+                    <input ref="field" v-model="search" class="input" type="search" @input="typed" />
+                </label>
+                <span role="status">{{ t('table.found', { count: count(data.table.total) }, data.table.total) }}</span>
+            </p>
+            <p v-if="data.table.total === 0">
+                {{ t('table.none') }}
+                <button type="button" class="button" @click="clear">{{ t('table.clear') }}</button>
+            </p>
+            <template v-else>
+                <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="data.slowest" memory />
+                <PagerBar :page="data.table.page" :pages="data.table.pages" @go="(page) => address.change({ page })" />
+            </template>
         </template>
     </section>
 </template>
 
 <style scoped>
-.functions {
-    padding-top: var(--space-24);
-}
-
-.functions__title {
-    font-size: var(--text-large);
-}
-
-.functions__search {
+.search {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-12);
-    align-items: end;
+    align-items: center;
     margin-block: var(--space-12);
 }
 </style>

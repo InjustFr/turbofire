@@ -1,4 +1,4 @@
-import { analyze, type SampleCall, type SampleFunctionRow, type SampleProfile } from '@turbofire/profile';
+import { analyze, type SampleCall, type SampleFunctionRow, type SampleProfile, isGarbageCollection } from '@turbofire/profile';
 import { code, duration, identity, location, size, table } from './markdown.ts';
 import { byFunction, origin, top } from './report.ts';
 import { shorten } from './text.ts';
@@ -13,9 +13,6 @@ interface SampleLine {
     estimatedSelfMemoryBytes: number;
     mainCaller: { name: string | null; estimatedInclusiveTimeNs: number } | null;
 }
-
-const isGarbageCollection = ({ name, file, line }: SampleFunctionRow): boolean =>
-    name === '(garbage collector)' && file === null && line === 0;
 
 const isNodeOwn = ({ file }: SampleFunctionRow): boolean => file === null || file.startsWith('node:');
 

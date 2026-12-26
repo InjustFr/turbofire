@@ -73,15 +73,13 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 .table__grid {
     width: 100%;
     border-collapse: collapse;
-    font-size: var(--text-base);
 }
 
 .table__head {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 0.1875rem solid var(--navy);
-    color: var(--muted);
-    font-size: var(--text-small);
-    font-weight: 600;
+    padding: var(--space-8);
+    border-bottom: var(--space-1) solid var(--border);
+    color: var(--faint);
+    font-weight: 500;
     text-align: left;
     white-space: nowrap;
 }
@@ -103,20 +101,29 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     cursor: pointer;
 }
 
+.table__sort:hover {
+    color: var(--blue);
+}
+
 .table__sort--on {
-    color: var(--navy);
-    font-weight: 800;
+    color: var(--text);
+    font-weight: 600;
 }
 
 .table__icon {
-    width: 1rem;
-    height: 1rem;
+    width: 0.875rem;
+    height: 0.875rem;
 }
 
 .table__cell {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 0.0625rem solid var(--rule);
-    vertical-align: top;
+    padding: var(--space-4) var(--space-8);
+    border-bottom: var(--space-1) solid var(--line);
+    vertical-align: middle;
+    height: 2.75rem;
+}
+
+.table__row:hover {
+    background: var(--blue-soft);
 }
 
 .table__cell--number {
@@ -127,9 +134,13 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     min-width: 11rem;
 }
 
-.table__row--hot .table__cell:first-child {
-    box-shadow: inset 0.5rem 0 var(--red);
-    padding-left: var(--space-24);
+.table__row--hot {
+    background: var(--hot-soft);
+}
+
+.table__row--hot .table__cell--selfTime {
+    color: var(--hot-text);
+    font-weight: 600;
 }
 
 @media (width < 48rem) {
@@ -139,15 +150,11 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 
     .table__head,
     .table__cell {
-        padding-inline: var(--space-8);
+        padding-inline: var(--space-4);
     }
 
     .table__cell--name {
-        min-width: 9rem;
-    }
-
-    .table__row--hot .table__cell:first-child {
-        padding-left: var(--space-16);
+        min-width: 8rem;
     }
 }
 </style>

@@ -2,6 +2,8 @@ import {
     analyze,
     compare,
     inflated,
+    isGarbageCollection,
+    LINE_NUMBERS,
     mainCaller,
     nodeRows,
     readProfile,
@@ -23,6 +25,7 @@ import type {
     Difference,
     DifferenceKey,
     Direction,
+    Flame,
     Fn,
     Link,
     Only,
@@ -32,8 +35,12 @@ import type {
     SortKey,
     Summary,
 } from '../domain/model.ts';
-import { path, route, type Tree } from '../domain/route.ts';
-import { named, sentence } from '../domain/sentence.ts';
+import type { LinkOrder } from './protocol.ts';
+import { flame } from '../domain/flame.ts';
+import { entryName } from '../domain/format.ts';
+import { hottest, named, sentence } from '../domain/sentence.ts';
+import { path, type Tree } from '../domain/stack.ts';
+import { verdict } from '../domain/verdict.ts';
 import { differences, differs, matcher, order, page, PAGE_SIZE, sortKey } from '../domain/table.ts';
 
 export interface Loaded {
@@ -41,7 +48,10 @@ export interface Loaded {
     functions: Fn[];
     tree: Tree;
     mains: (Link | undefined)[];
+    collector: number | null;
+    slowest: number | null;
     orders: Map<string, Int32Array>;
+    flames: Map<number, Flame>;
 }
 
 function linkOf(call: Call | SampleCall, other: number | null): Link {
@@ -116,7 +126,20 @@ export function load(text: string): Loaded {
                   droppedCalls: 0,
                   inflatedTotal: false,
               };
-    return { summary, functions, tree: { parents, rows: nodeRows(profile), times }, mains, orders: new Map() };
+    const entry = functions.find((fn) => entryName(fn.name, fn.file, summary.label) !== fn.name);
+    if (entry) entry.name = entryName(entry.name, entry.file, summary.label);
+    const found = analysis.functions.findIndex(isGarbageCollection);
+    const collector = found === -1 ? null : found;
+    return {
+        summary,
+        functions,
+        tree: { parents, rows: nodeRows(profile), times },
+        mains,
+        collector,
+        slowest: hottest(functions, collector),
+        orders: new Map(),
+        flames: new Map(),
+    };
 }
 
 function rowOf({ functions, mains }: Loaded, id: number): Row {
@@ -143,7 +166,7 @@ export function table(loaded: Loaded, key: SortKey, direction: Direction, search
             const other = mains[id]?.other;
             return other === null || other === undefined ? null : (functions[other] as Fn).name;
         };
-        ids = order(functions.length, sortKey(functions, key, caller), direction);
+        ids = order(functions.length, sortKey(functions, key, caller), key === 'call' ? 'asc' : direction);
         orders.set(cached, ids);
     }
     if (search !== '') {
@@ -154,15 +177,22 @@ export function table(loaded: Loaded, key: SortKey, direction: Direction, search
     return { ...found, rows: found.rows.map((id) => rowOf(loaded, id)) };
 }
 
-function routeTo(loaded: Loaded, target: number | null) {
-    const { functions, tree, mains, summary } = loaded;
-    const ids = target === null ? [] : path(tree, target, mains[target]?.other);
-    return route(functions, ids, summary.label, summary.time);
+function flameOf(loaded: Loaded, least: number): Overview['flame'] {
+    const { summary, functions, tree, flames, slowest } = loaded;
+    if (summary.time === 0 || functions.length === 0) return null;
+    let drawn = flames.get(least);
+    if (!drawn) {
+        drawn = flame(tree, summary.time, least, slowest);
+        flames.set(least, drawn);
+    }
+    const names: Record<number, string> = {};
+    for (const { id } of drawn.blocks) if (id !== null) names[id] = (functions[id] as Fn).name;
+    return { ...drawn, names };
 }
 
-export function overview(loaded: Loaded, key: SortKey, direction: Direction): Overview {
-    const { summary, functions, mains } = loaded;
-    const facts = sentence(functions, summary.time, summary.outside, (id) => mains[id]);
+export function overview(loaded: Loaded, key: SortKey, direction: Direction, least: number): Overview {
+    const { summary, functions, mains, collector } = loaded;
+    const facts = sentence(functions, summary.time, summary.outside, (id) => mains[id], collector);
     const rows = table(loaded, key, direction, '', 1, 10);
     const names = summary.sampled
         ? []
@@ -171,32 +201,36 @@ export function overview(loaded: Loaded, key: SortKey, direction: Direction): Ov
               .sort((a, b) => (b.calls ?? 0) - (a.calls ?? 0))
               .slice(0, 10)
               .map((fn) => fn.name);
-    return { summary, sentence: facts, route: routeTo(loaded, facts.target?.id ?? null), table: rows, inflated: names };
+    const garbage = collector === null || summary.time === 0 ? null : (functions[collector] as Fn).selfTime / summary.time;
+    return { summary, sentence: facts, table: rows, inflated: names, garbage, flame: flameOf(loaded, least) };
 }
 
-export function detail(loaded: Loaded, id: number, callersPage: number, calleesPage: number): Detail | null {
-    const { summary, functions } = loaded;
+export function detail(loaded: Loaded, id: number, callersOrder: LinkOrder, calleesOrder: LinkOrder): Detail | null {
+    const { summary, functions, tree, mains, slowest } = loaded;
     const fn = functions[id];
     if (!fn) return null;
-    const related = (links: Link[], wanted: number) => {
-        const found = page(links.toSorted((a, b) => b.time - a.time), wanted);
-        return {
-            ...found,
-            rows: found.rows.map(({ other, calls, time }) =>
-                other === null
-                    ? { id: null, name: summary.label, file: null, line: 0, calls, time }
-                    : { ...named(functions, other), calls, time },
-            ),
-        };
+    const related = (links: Link[], { sort, dir, page: wanted }: LinkOrder) => {
+        const rows = links.map(({ other, calls, time }) =>
+            other === null
+                ? { id: null, name: summary.label, file: null, line: 0, calls, time }
+                : { ...named(functions, other), calls, time },
+        );
+        type Entry = (typeof rows)[number];
+        if (sort === 'call') return page(rows, wanted);
+        const key = (index: number) => (sort === 'name' ? (rows[index] as Entry).name.toLowerCase() : (rows[index] as Entry)[sort]);
+        return page(Array.from(order(rows.length, key, dir), (index) => rows[index] as Entry), wanted);
     };
     const { callers, callees, ...figures } = fn;
+    const found = path(tree, id, mains[id]?.other);
     return {
         summary,
         fn: { ...figures, id },
         inflated: !summary.sampled && inflated(fn.calls ?? 0, fn.selfTime),
-        route: routeTo(loaded, id),
-        callers: related(callers, callersPage),
-        callees: related(callees, calleesPage) as Detail['callees'],
+        slowest: id === slowest,
+        stack: found.ids.map((each) => named(functions, each)),
+        severalPaths: found.several,
+        callers: related(callers, callersOrder),
+        callees: related(callees, calleesOrder) as Detail['callees'],
     };
 }
 
@@ -219,6 +253,16 @@ export function comparison(beforeText: string, afterText: string): Compared | 't
         const figures = { calls, selfTime, totalTime: entry.inclusiveTime, timePerCall, selfMemory, peak: entry.selfPeak };
         return { id, ...names, status, lineBefore, lineAfter, groupedBefore, groupedAfter, ...figures };
     });
+    for (const profile of [before, after]) {
+        const first = profile.nodes[0];
+        const raw = first && profile.functions[first.function];
+        if (!raw) continue;
+        const name = visible(raw.name.replace(LINE_NUMBERS, ''));
+        const file = raw.file === null ? null : visible(raw.file.replace(LINE_NUMBERS, ''));
+        const entry = functions.find((each) => each.name === name && each.file === file);
+        if (entry) entry.name = entryName(name, file, visible(profile.label));
+    }
+    const differing = functions.filter(differs).length;
     const side = (profile: Profile, droppedCalls: number) => ({
         label: visible(profile.label),
         runtime: visible(profile.runtime),
@@ -236,7 +280,8 @@ export function comparison(beforeText: string, afterText: string): Compared | 't
         functionCount: result.functionCount,
         newFunctions: functions.filter((entry) => entry.status === 'new').length,
         goneFunctions: functions.filter((entry) => entry.status === 'gone').length,
-        differing: functions.filter(differs).length,
+        differing,
+        verdict: verdict(result.time, functions, differing > 0),
         labelsDiffer: result.labelsDiffer,
         versionsDiffer: result.versionsDiffer,
         pathsDiffer: result.pathsDiffer,

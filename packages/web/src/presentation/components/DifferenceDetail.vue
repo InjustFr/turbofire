@@ -35,7 +35,7 @@ const columns = computed<Column[]>(() => [
     </p>
     <LoadState v-if="!data" :loading="loading" :failure="failure" @retry="retry" />
     <article v-else class="difference">
-        <h2><FullName :text="data.fn.name" :max="60" /></h2>
+        <h2><FullName :text="data.fn.name" /></h2>
         <p>{{ t('compare.lines', { before: data.fn.lineBefore ?? '-', after: data.fn.lineAfter ?? '-' }) }}</p>
         <dl class="difference__figures">
             <div>

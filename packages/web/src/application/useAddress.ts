@@ -1,8 +1,9 @@
 import { computed } from 'vue';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
-import type { DifferenceKey, Direction, Only, SortKey } from '../domain/model.ts';
+import type { DifferenceKey, Direction, LinkSortKey, Only, SortKey } from '../domain/model.ts';
 
-const SORTS: SortKey[] = ['name', 'caller', 'calls', 'timePerCall', 'selfTime', 'totalTime', 'memory'];
+const LINK_SORTS: LinkSortKey[] = ['call', 'name', 'calls', 'time'];
+const SORTS: SortKey[] = ['call', 'name', 'caller', 'calls', 'timePerCall', 'selfTime', 'totalTime', 'memory'];
 const DIFFERENCE_SORTS: DifferenceKey[] = ['name', 'calls', 'selfTime', 'totalTime', 'timePerCall', 'memory'];
 const ONLY: Only[] = ['all', 'new', 'gone'];
 
@@ -25,7 +26,12 @@ export function useAddress() {
         text,
         number,
         direction,
-        sort: computed(() => oneOf(SORTS, 'sort', 'selfTime')),
+        sort: computed(() => oneOf(SORTS, 'sort', 'call')),
+        linkOrder: (list: 'callers' | 'callees') => ({
+            page: number(list) ?? 1,
+            sort: oneOf(LINK_SORTS, `${list}Sort`, 'call'),
+            dir: text(`${list}Dir`) === 'asc' ? ('asc' as const) : ('desc' as const),
+        }),
         differenceSort: computed(() => oneOf(DIFFERENCE_SORTS, 'sort', 'selfTime')),
         only: computed(() => oneOf(ONLY, 'only', 'all')),
         profile: computed(() => text('profile')),

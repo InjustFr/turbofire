@@ -52,7 +52,8 @@ export interface Summary {
     inflatedTotal: boolean;
 }
 
-export type SortKey = 'name' | 'caller' | 'calls' | 'timePerCall' | 'selfTime' | 'totalTime' | 'memory';
+export type SortKey = 'call' | 'name' | 'caller' | 'calls' | 'timePerCall' | 'selfTime' | 'totalTime' | 'memory';
+export type LinkSortKey = 'call' | 'name' | 'calls' | 'time';
 export type Direction = 'asc' | 'desc';
 
 export interface Page<T> {
@@ -73,35 +74,32 @@ export interface Sentence {
     outsideLarger: boolean;
 }
 
-export interface Station {
+export interface FlameBlock {
+    level: number;
+    start: number;
+    width: number;
     id: number | null;
-    name: string;
+    grouped: number;
     time: number;
-    calls: number | null;
-    into: number;
+    parent: number;
 }
 
-export interface Branch {
-    from: number | null;
-    id: number;
-    name: string;
-    time: number;
-    calls: number | null;
-    into: number;
-}
-
-export interface Route {
-    stations: Station[];
-    branches: Branch[];
-    others: number;
+export interface Flame {
+    blocks: FlameBlock[];
+    levels: number;
+    drawn: number;
+    capped: boolean;
+    tooNarrow: number;
+    hotLevel: number | null;
 }
 
 export interface Overview {
     summary: Summary;
     sentence: Sentence;
-    route: Route;
     table: Page<Row>;
     inflated: string[];
+    garbage: number | null;
+    flame: (Flame & { names: Record<number, string> }) | null;
 }
 
 export interface Related extends Named {
@@ -120,7 +118,9 @@ export interface Detail {
         peak: number | null;
     };
     inflated: boolean;
-    route: Route;
+    slowest: boolean;
+    stack: Named[];
+    severalPaths: boolean;
     callers: Page<Related | (Omit<Related, 'id'> & { id: null })>;
     callees: Page<Related>;
 }
@@ -163,7 +163,23 @@ export interface SideFacts {
     empty: boolean;
 }
 
+export interface LargestChange {
+    id: number;
+    name: string;
+    status: Status;
+    measure: 'time' | 'calls';
+    difference: number;
+}
+
+export interface Verdict {
+    trend: 'faster' | 'slower' | 'noise' | 'same' | 'nothing';
+    amount: number;
+    percent: number | null;
+    largest: LargestChange | null;
+}
+
 export interface ComparisonSummary {
+    verdict: Verdict;
     before: SideFacts;
     after: SideFacts;
     time: Figure;

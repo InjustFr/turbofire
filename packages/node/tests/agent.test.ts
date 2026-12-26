@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { analyze, readProfile, type SampleProfile } from '../../profile/src/index.ts';
+import { buildProfile } from '../src/build.js';
 
 const AGENT = new URL('../src/agent.js', import.meta.url).href;
 const ROOT = mkdtempSync(join(tmpdir(), 'turbofire-'));
@@ -64,6 +65,28 @@ function rows(profile: SampleProfile) {
 }
 
 const WORK = 'function spin(ms) { const end = Date.now() + ms; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }\n';
+
+describe('the order of the nodes', () => {
+    it('is the one in which the samplers first saw them, times before memory', () => {
+        const frame = (functionName: string) => ({ functionName, scriptId: '1', url: 'file:///app.js', lineNumber: 1, columnNumber: functionName.length });
+        const node = (id: number, name: string, children: number[] = []) => ({ id, callFrame: frame(name), children });
+        const heap = (id: number, name: string) => ({ id, callFrame: frame(name), selfSize: 8, children: [] });
+        const built = buildProfile({
+            cpu: {
+                nodes: [node(1, '(root)', [2, 5]), node(2, 'main', [3, 4]), node(3, 'first'), node(4, 'second'), node(5, 'later')],
+                samples: [3, 4, 5],
+                timeDeltas: [1, 1, 1],
+                startTime: 0,
+                endTime: 3,
+            },
+            heap: { head: { ...heap(1, '(root)'), selfSize: 0, children: [heap(3, 'allocates'), heap(2, 'alsoAllocates')] } },
+            coverage: null,
+            source: () => null,
+        }) as unknown as { functions: [string][]; nodes: [number, number][] };
+
+        expect(built.nodes.map(([, fn]) => built.functions[fn]?.[0])).toEqual(['main', 'first', 'second', 'later', 'alsoAllocates', 'allocates']);
+    });
+});
 
 describe('recording a program', () => {
     it.each(['app.mjs', 'app.cjs'])('covers %s from start to exit without a warning', (name) => {

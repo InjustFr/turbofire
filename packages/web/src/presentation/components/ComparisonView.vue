@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import { useWorker } from '../../application/useWorker.ts';
-import { keepEnd } from '../../domain/format.ts';
 import type { ComparisonSummary, Figure } from '../../domain/model.ts';
 import { useFormat } from '../useFormat.ts';
 import type { Column } from '../columns.ts';
@@ -12,7 +11,10 @@ import DifferenceDetail from './DifferenceDetail.vue';
 import FigureChange from './FigureChange.vue';
 import FullName from './FullName.vue';
 import LoadState from './LoadState.vue';
+import NameList from './NameList.vue';
+import NoteLine from './NoteLine.vue';
 import PagerBar from './PagerBar.vue';
+import VerdictLine from './VerdictLine.vue';
 
 const props = defineProps<{ before: string; after: string }>();
 const { t } = useI18n();
@@ -40,24 +42,26 @@ const totals = computed(() => {
     ] satisfies { key: string; label: string; figure: Figure; format: (value: number) => string }[];
 });
 
-const notes = computed(() => {
+const warnings = computed(() => {
     const value = data.value as ComparisonSummary;
     const sides = [
         { name: t('compare.sideBefore'), side: value.before },
         { name: t('compare.sideAfter'), side: value.after },
     ];
-    const both = (field: 'label' | 'runtimeVersion') => ({ before: keepEnd(value.before[field], 80), after: keepEnd(value.after[field], 80) });
+    const both = (field: 'label' | 'runtimeVersion') => ({ before: value.before[field], after: value.after[field] });
     return [
         ...sides.filter(({ side }) => side.droppedCalls > 0).map(({ name, side }) => t('compare.dropped', { name, dropped: side.droppedCalls })),
         value.labelsDiffer ? t('compare.labels', both('label')) : '',
         value.versionsDiffer ? t('compare.versions', both('runtimeVersion')) : '',
         value.pathsDiffer ? t('compare.paths') : '',
-        value.inflated.length > 0 ? t('warn.inflated', { names: value.inflated.map((name) => keepEnd(name, 60)).join(', ') }) : '',
         ...sides.filter(({ side }) => side.empty).map(({ name }) => t('compare.noCalls', { name })),
-        value.before.droppedCalls === 0 && value.after.droppedCalls === 0 ? t('compare.exact') : '',
-        t('compare.single'),
-        t('compare.noiseRule'),
     ].filter(Boolean);
+});
+
+const notes = computed(() => {
+    const { before: first, after: second } = data.value as ComparisonSummary;
+    const exact = first.droppedCalls === 0 && second.droppedCalls === 0 ? t('compare.exact') : '';
+    return [exact, t('compare.single'), t('compare.noiseRule')].filter(Boolean);
 });
 
 const columns = computed<Column[]>(() => [
@@ -84,32 +88,32 @@ function retry(): void {
 <template>
     <LoadState v-if="!data || loading" :loading="loading" :failure="failure" @retry="retry" />
     <div v-if="data" :aria-busy="loading">
-        <DataTable
-            :label="t('compare.difference')"
-            :columns="[
-                { key: 'what', label: '' },
-                { key: 'before', label: t('compare.before'), numeric: true },
-                { key: 'after', label: t('compare.after'), numeric: true },
-                { key: 'difference', label: t('compare.difference'), numeric: true },
-            ]"
-            :rows="totals"
-            :row-key="(row) => row.key"
-        >
-            <template #cell="{ row, column }">
-                <template v-if="column.key === 'what'">{{ row.label }}</template>
-                <FigureChange v-else :figure="row.figure" :format="row.format" :part="column.key" />
-            </template>
-        </DataTable>
+        <VerdictLine :verdict="data.verdict" />
+        <NoteLine v-for="warning in warnings" :key="warning" warning>{{ warning }}</NoteLine>
+        <NoteLine v-if="data.inflated.length > 0" warning><NameList keypath="warn.inflated" :names="data.inflated" /></NoteLine>
+        <section class="panel">
+            <DataTable
+                :label="t('compare.difference')"
+                :columns="[
+                    { key: 'what', label: '' },
+                    { key: 'before', label: t('compare.before'), numeric: true },
+                    { key: 'after', label: t('compare.after'), numeric: true },
+                    { key: 'difference', label: t('compare.difference'), numeric: true },
+                ]"
+                :rows="totals"
+                :row-key="(row) => row.key"
+            >
+                <template #cell="{ row, column }">
+                    <template v-if="column.key === 'what'">{{ row.label }}</template>
+                    <FigureChange v-else :figure="row.figure" :format="row.format" :part="column.key" />
+                </template>
+            </DataTable>
+        </section>
         <p>{{ t('compare.date') }}: {{ date(data.before.createdAt) }} → {{ date(data.after.createdAt) }}</p>
         <p>{{ t('compare.newGone', { added: count(data.newFunctions), gone: count(data.goneFunctions) }) }}</p>
-        <ul class="notes">
-            <li v-for="note in notes" :key="note">{{ note }}</li>
-        </ul>
-        <p v-if="data.differing === 0" class="nothing">
-            {{ t(data.time.difference === 0 && data.peakMemory.difference === 0 ? 'compare.nothing' : 'compare.noneDiffers') }}
-        </p>
+        <p v-if="data.differing === 0 && data.verdict.trend !== 'nothing'">{{ t('compare.noneDiffers') }}</p>
         <DifferenceDetail v-else-if="address.number('fn') !== null" :before="before" :after="after" />
-        <template v-else>
+        <template v-else-if="data.differing > 0">
             <fieldset class="only">
                 <legend>{{ t('compare.show') }}</legend>
                 <label v-for="only in ['all', 'new', 'gone'] as const" :key="only">
@@ -119,6 +123,7 @@ function retry(): void {
             </fieldset>
             <p v-if="found && found.total === 0">{{ t('compare.noFunctions') }}</p>
             <template v-else-if="found">
+                <section class="panel">
                 <DataTable
                     :label="t('compare.difference')"
                     :columns="columns"
@@ -131,7 +136,7 @@ function retry(): void {
                     <template #cell="{ row, column }">
                         <template v-if="column.key === 'name'">
                             <strong>
-                                <FullName :text="row.name" :max="36" :to="{ path: '/compare', query: { ...$route.query, fn: row.id } }" />
+                                <FullName :text="row.name" :to="{ path: '/compare', query: { ...$route.query, fn: row.id } }" />
                             </strong>
                             <span v-if="row.status !== 'both'" class="mark">{{ t(row.status === 'new' ? 'compare.isNew' : 'compare.isGone') }}</span>
                             <small v-if="row.groupedBefore > 1 || row.groupedAfter > 1">
@@ -145,25 +150,15 @@ function retry(): void {
                         <FigureChange v-else :figure="row.peak" :format="size" />
                     </template>
                 </DataTable>
+                </section>
                 <PagerBar :page="found.page" :pages="found.pages" @go="(page) => address.change({ page })" />
             </template>
         </template>
+        <NoteLine v-for="note in notes" :key="note">{{ note }}</NoteLine>
     </div>
 </template>
 
 <style scoped>
-.notes {
-    margin-block: var(--space-12);
-    padding-left: var(--space-16);
-    font-size: var(--text-small);
-    overflow-wrap: anywhere;
-}
-
-.nothing {
-    font-size: var(--text-large);
-    font-weight: 700;
-}
-
 .only {
     display: flex;
     flex-wrap: wrap;
@@ -173,12 +168,18 @@ function retry(): void {
     border: 0;
 }
 
+.only label:hover {
+    color: var(--blue);
+    cursor: pointer;
+}
+
 .mark {
     display: inline-block;
     margin-left: var(--space-8);
     padding-inline: var(--space-4);
-    border: 0.125rem solid var(--navy);
+    border: var(--space-1) solid var(--text);
+    border-radius: var(--space-4);
     font-size: var(--text-small);
-    font-weight: 700;
+    font-weight: 600;
 }
 </style>

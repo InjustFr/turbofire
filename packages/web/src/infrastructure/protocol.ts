@@ -1,9 +1,15 @@
-import type { ComparisonDetail, ComparisonSummary, Detail, DifferenceKey, Difference, Direction, Failure, Only, Overview, Page, Row, SortKey, Summary } from '../domain/model.ts';
+import type { LinkSortKey, ComparisonDetail, ComparisonSummary, Detail, DifferenceKey, Difference, Direction, Failure, Only, Overview, Page, Row, SortKey, Summary } from '../domain/model.ts';
+
+export interface LinkOrder {
+    page: number;
+    sort: LinkSortKey;
+    dir: Direction;
+}
 
 export interface Methods {
-    overview: [{ profile: string; sort: SortKey; dir: Direction }, Overview];
-    table: [{ profile: string; sort: SortKey; dir: Direction; search: string; page: number }, { summary: Summary; table: Page<Row> }];
-    detail: [{ profile: string; fn: number; callers: number; callees: number }, Detail];
+    overview: [{ profile: string; sort: SortKey; dir: Direction; least: number }, Overview];
+    table: [{ profile: string; sort: SortKey; dir: Direction; search: string; page: number }, { summary: Summary; table: Page<Row>; slowest: number | null }];
+    detail: [{ profile: string; fn: number; callers: LinkOrder; callees: LinkOrder }, Detail];
     compare: [{ before: string; after: string }, ComparisonSummary];
     differences: [{ before: string; after: string; sort: DifferenceKey; dir: Direction; only: Only; page: number }, Page<Difference>];
     difference: [{ before: string; after: string; fn: number; page: number }, ComparisonDetail];

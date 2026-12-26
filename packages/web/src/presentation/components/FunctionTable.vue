@@ -1,27 +1,22 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref } from 'vue';
+import { Flame } from '@lucide/vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import type { Row, Summary } from '../../domain/model.ts';
 import { useFormat } from '../useFormat.ts';
+import { useNarrow } from '../useNarrow.ts';
 import type { Column } from '../columns.ts';
+import CallOrder from './CallOrder.vue';
 import DataTable from './DataTable.vue';
 import FullName from './FullName.vue';
+import NoteLine from './NoteLine.vue';
 
-const props = defineProps<{ rows: Row[]; summary: Summary; hot: number | null }>();
+const props = defineProps<{ rows: Row[]; summary: Summary; hot: number | null; memory?: boolean }>();
 const { t } = useI18n();
 const { count, duration, size } = useFormat();
 const address = useAddress();
-
-const query = window.matchMedia('(width < 48rem)');
-const narrow = ref(query.matches);
-const changed = (): void => {
-    narrow.value = query.matches;
-};
-query.addEventListener('change', changed);
-onScopeDispose(() => {
-    query.removeEventListener('change', changed);
-});
+const narrow = useNarrow();
 
 const columns = computed<Column[]>(() => {
     const column = (key: string, text: string, numeric = true): Column => ({
@@ -36,11 +31,9 @@ const columns = computed<Column[]>(() => {
     const perCall = column('timePerCall', t('table.timePerCall'));
     const self = column('selfTime', t('table.selfTime'));
     const total = column('totalTime', t('table.totalTime'));
-    const memory = column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'));
-    return narrow.value ? [name, calls, self, caller, perCall, total, memory] : [name, caller, calls, perCall, self, total, memory];
+    const last = props.memory ? [column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'))] : [];
+    return narrow.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
 });
-
-const blankCalls = computed(() => props.summary.sampled);
 
 function sort(key: string): void {
     const first = key === 'name' || key === 'caller' ? 'asc' : 'desc';
@@ -50,55 +43,84 @@ function sort(key: string): void {
 </script>
 
 <template>
-    <p v-if="blankCalls" class="blank">{{ t('table.blankCalls') }} {{ t('table.blankPeak') }}</p>
-    <DataTable
-        :label="t('table.title')"
-        :columns="columns"
-        :rows="rows"
-        :row-key="(row) => row.id"
-        :sort="address.sort.value"
-        :direction="address.direction.value"
-        :hot="(row) => row.id === hot"
-        @sort="sort"
-    >
-        <template #cell="{ row, column }">
-            <template v-if="column.key === 'name'">
-                <strong class="function">
-                    <FullName :text="row.name" :max="narrow ? 28 : 48" :to="address.to('/functions', { profile: address.profile.value, fn: row.id })" />
-                </strong>
-                <small class="location">
-                    <FullName v-if="row.file !== null" :text="`${row.file}:${row.line}`" :max="narrow ? 28 : 56" />
-                    <template v-else>{{ t('table.builtIn') }}</template>
-                </small>
+    <NoteLine v-if="summary.sampled">{{ t('table.blankCalls') }} {{ t('table.blankPeak') }}</NoteLine>
+    <section class="functions panel">
+        <p class="functions__order">
+            <CallOrder :active="address.sort.value === 'call'" @choose="address.change({ sort: null, dir: null, page: null })" />
+        </p>
+        <DataTable
+            :label="t('table.title')"
+            :columns="columns"
+            :rows="rows"
+            :row-key="(row) => row.id"
+            :sort="address.sort.value"
+            :direction="address.direction.value"
+            :hot="(row) => row.id === hot"
+            @sort="sort"
+        >
+            <template #cell="{ row, column }">
+                <template v-if="column.key === 'name'">
+                    <span class="function">
+                        <FullName :text="row.name" :to="address.to('/functions', { profile: address.profile.value, fn: row.id })" />
+                        <span v-if="row.id === hot" class="function__mark">
+                            <Flame class="function__icon" aria-hidden="true" />{{ t('table.slowest') }}
+                        </span>
+                    </span>
+                    <small class="location">
+                        <FullName v-if="row.file !== null" :text="`${row.file}:${row.line}`" />
+                        <template v-else>{{ t('table.builtIn') }}</template>
+                    </small>
+                </template>
+                <template v-else-if="column.key === 'caller'">
+                    <FullName v-if="row.mainCaller" :text="row.mainCaller.name" />
+                    <template v-else-if="row.mainCaller === null">{{ t('table.outsideAny') }}</template>
+                </template>
+                <template v-else-if="column.key === 'calls'">{{ count(row.calls) }}</template>
+                <template v-else-if="column.key === 'timePerCall'">{{ duration(row.timePerCall) }}</template>
+                <template v-else-if="column.key === 'selfTime'">{{ duration(row.selfTime) }}</template>
+                <template v-else-if="column.key === 'totalTime'">{{ duration(row.totalTime) }}</template>
+                <template v-else>{{ size(row.memory) }}</template>
             </template>
-            <template v-else-if="column.key === 'caller'">
-                <FullName v-if="row.mainCaller" :text="row.mainCaller.name" :max="32" />
-                <template v-else-if="row.mainCaller === null">{{ t('table.outsideAny') }}</template>
-            </template>
-            <template v-else-if="column.key === 'calls'">{{ count(row.calls) }}</template>
-            <template v-else-if="column.key === 'timePerCall'">{{ duration(row.timePerCall) }}</template>
-            <template v-else-if="column.key === 'selfTime'">{{ duration(row.selfTime) }}</template>
-            <template v-else-if="column.key === 'totalTime'">{{ duration(row.totalTime) }}</template>
-            <template v-else>{{ size(row.memory) }}</template>
-        </template>
-    </DataTable>
+        </DataTable>
+    </section>
 </template>
 
 <style scoped>
-.blank {
-    margin-block: var(--space-8);
-    color: var(--muted);
-    font-size: var(--text-small);
+.functions__order {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0 var(--space-8);
 }
 
 .function {
-    display: block;
-    font-weight: 700;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
+    align-items: center;
+    font-weight: 500;
+}
+
+.function__mark {
+    display: inline-flex;
+    gap: var(--space-4);
+    align-items: center;
+    padding-inline: var(--space-4);
+    border: var(--space-1) solid var(--hot-text);
+    border-radius: var(--space-4);
+    color: var(--hot-text);
+    font-size: var(--text-small);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.function__icon {
+    width: 0.75rem;
+    height: 0.75rem;
 }
 
 .location {
     display: block;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-small);
 }
 </style>

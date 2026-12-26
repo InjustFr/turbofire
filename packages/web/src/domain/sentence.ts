@@ -4,10 +4,11 @@ const STANDS_OUT_SHARE = 0.2;
 const MANY_CALLS = 1000;
 const FAST_CALL_NS = 100_000;
 
-export function hottest(functions: Fn[]): number | null {
+export function hottest(functions: Fn[], skip: number | null): number | null {
     let best: number | null = null;
     let most: Fn | undefined;
     for (let id = 0; id < functions.length; id++) {
+        if (id === skip) continue;
         const fn = functions[id] as Fn;
         const difference = most
             ? fn.selfTime - most.selfTime ||
@@ -28,8 +29,8 @@ export function named(functions: Fn[], id: number): Named {
     return { id, name, file, line };
 }
 
-export function sentence(functions: Fn[], total: number, outside: number, main: (id: number) => Link | undefined): Sentence {
-    const id = hottest(functions);
+export function sentence(functions: Fn[], total: number, outside: number, main: (id: number) => Link | undefined, skip: number | null): Sentence {
+    const id = hottest(functions, skip);
     if (id === null) {
         return { target: null, standsOut: false, share: 0, calls: null, fast: false, caller: undefined, callerCalls: null, outsideLarger: outside > 0 };
     }

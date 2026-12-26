@@ -14,8 +14,8 @@ const { t } = useI18n();
 </script>
 
 <template>
-    <div v-if="failure" class="state" role="alert">
-        <h1 class="state__title">{{ t(`state.${failure.code}`) }}</h1>
+    <div v-if="failure" class="panel" role="alert">
+        <h1>{{ t(`state.${failure.code}`) }}</h1>
         <p v-if="failure.reason" class="state__reason">{{ failure.reason }}</p>
         <p class="state__actions">
             <button type="button" class="button" @click="retry">{{ t('state.retry') }}</button>
@@ -28,10 +28,6 @@ const { t } = useI18n();
 <style scoped>
 .state {
     padding-block: var(--space-24);
-}
-
-.state__title {
-    font-size: var(--text-large);
 }
 
 .state__reason {

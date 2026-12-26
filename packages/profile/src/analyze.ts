@@ -166,8 +166,6 @@ function walk<F, C extends Edge<F>>(
             callOfPair.set(pair, id);
             const created = createCall(caller, callee);
             calls.push(created);
-            row.callers.push(created);
-            if (caller !== null) at(rows, caller).callees.push(created);
         }
         const call = at(calls, id);
         callOfNode[index] = id;
@@ -197,6 +195,15 @@ function walk<F, C extends Edge<F>>(
             }
             index = at(nodes, index).parent;
         }
+    }
+
+    const listed = new Uint8Array(calls.length);
+    for (const id of callOfNode) {
+        if (listed[id]) continue;
+        listed[id] = 1;
+        const call = at(calls, id);
+        at(rows, call.callee).callers.push(call);
+        if (call.caller !== null) at(rows, call.caller).callees.push(call);
     }
 
     return inclusive;

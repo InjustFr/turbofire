@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { visible } from '@turbofire/profile';
-import { computed } from 'vue';
+import { computed, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { keepEnd } from '../../domain/format.ts';
 import { useAddress } from '../../application/useAddress.ts';
 import { useProfiles } from '../../application/useProfiles.ts';
+import { reading } from '../../application/useReading.ts';
 import ComparisonView from '../components/ComparisonView.vue';
 import LoadState from '../components/LoadState.vue';
 import { useFormat } from '../useFormat.ts';
@@ -16,13 +17,21 @@ const { data, failure, loading, retry } = useProfiles();
 const before = computed(() => address.text('before'));
 const after = computed(() => address.text('after'));
 
+watchEffect(() => {
+    const found = data.value?.profiles.find((entry) => entry.name === address.profile.value);
+    if (found?.label !== undefined && found.createdAt !== undefined) reading.value = { label: visible(found.label), createdAt: found.createdAt };
+});
+
 const choices = computed(() => {
     const listed = (data.value?.profiles ?? []).filter((entry) => entry.error === undefined);
     const known = new Set(listed.map((entry) => entry.name));
     const others = [before.value, after.value, address.profile.value].filter((name) => name !== '' && !known.has(name));
     return [
-        ...listed.map((entry) => ({ name: entry.name, text: `${keepEnd(entry.label ?? entry.file, 32)}, ${date(entry.createdAt ?? 0)}` })),
-        ...[...new Set(others)].map((name) => ({ name, text: visible(name) })),
+        ...listed.map((entry) => {
+            const [label, when] = [entry.label ?? entry.file, date(entry.createdAt ?? 0)];
+            return { name: entry.name, text: `${keepEnd(label, 32)}, ${when}`, full: `${label}, ${when}` };
+        }),
+        ...[...new Set(others)].map((name) => ({ name, text: visible(name), full: visible(name) })),
     ];
 });
 
@@ -33,16 +42,16 @@ function choose(side: 'before' | 'after', event: Event): void {
 
 <template>
     <LoadState v-if="!data" :loading="loading" :failure="failure" @retry="retry" />
-    <section v-else class="compare">
-        <h1 class="compare__title">{{ t('compare.title') }}</h1>
+    <section v-else>
+        <h1>{{ t('compare.title') }}</h1>
         <p v-if="choices.length < 2">{{ t('compare.one') }}</p>
         <template v-else>
-            <div class="compare__choice">
+            <div class="compare__choice panel">
                 <label v-for="side in ['before', 'after'] as const" :key="side" class="compare__side">
                     {{ t(`compare.${side}`) }}
                     <select class="input compare__select" :name="side" :value="side === 'before' ? before : after" @change="choose(side, $event)">
                         <option value="">{{ t('compare.choose') }}</option>
-                        <option v-for="choice in choices" :key="choice.name" :value="choice.name">{{ choice.text }}</option>
+                        <option v-for="choice in choices" :key="choice.name" :value="choice.name" :title="choice.full">{{ choice.text }}</option>
                     </select>
                 </label>
                 <button type="button" class="button" :disabled="!before && !after" @click="address.change({ before: after, after: before, fn: null })">
@@ -56,14 +65,6 @@ function choose(side: 'before' | 'after', event: Event): void {
 </template>
 
 <style scoped>
-.compare {
-    padding-top: var(--space-24);
-}
-
-.compare__title {
-    font-size: var(--text-large);
-}
-
 .compare__choice {
     display: flex;
     flex-wrap: wrap;

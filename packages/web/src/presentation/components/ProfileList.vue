@@ -28,13 +28,13 @@ const columns = computed<Column[]>(() => [
     <LoadState v-if="!data" :loading="loading" :failure="failure" @retry="retry" />
     <section v-else class="list">
         <template v-if="data.total === 0">
-            <h1 class="list__title">{{ t('list.empty') }}</h1>
+            <h1>{{ t('list.empty') }}</h1>
             <p>{{ t('list.record') }}</p>
-            <p><code>npx turbofire run your-script.php</code></p>
+            <p class="panel"><code>npx turbofire run your-script.php</code></p>
         </template>
         <template v-else>
-            <h1 class="list__title">{{ t('list.title') }}</h1>
-            <DataTable :label="t('list.title')" :columns="columns" :rows="data.profiles" :row-key="(row) => row.name">
+            <h1>{{ t('list.title') }}</h1>
+            <div class="panel"><DataTable :label="t('list.title')" :columns="columns" :rows="data.profiles" :row-key="(row) => row.name">
                 <template #cell="{ row, column }">
                     <template v-if="column.key === 'name'">
                         <strong>
@@ -51,7 +51,7 @@ const columns = computed<Column[]>(() => [
                         {{ row.estimated ? t('list.estimated', { value: duration(row.time) }) : duration(row.time) }}
                     </template>
                 </template>
-            </DataTable>
+            </DataTable></div>
             <p v-if="data.total > data.profiles.length">
                 {{ t('list.older', { count: count(data.total - data.profiles.length) }, data.total - data.profiles.length) }}
             </p>
@@ -60,18 +60,9 @@ const columns = computed<Column[]>(() => [
 </template>
 
 <style scoped>
-.list {
-    padding-top: var(--space-24);
-}
-
-.list__title {
-    margin-bottom: var(--space-12);
-    font-size: var(--text-large);
-}
-
 .list__file {
     display: block;
-    color: var(--faint);
-    overflow-wrap: anywhere;
+    color: var(--muted);
+    overflow-x: auto;
 }
 </style>

@@ -48,6 +48,21 @@ function sum(all: Figures[]): Figures {
     );
 }
 
+describe('call order', () => {
+    it('lists functions, callers and callees by their first call', () => {
+        const profile = readProfile(
+            '{"format":"turbofire/1","runtime":"php","runtimeVersion":"8.5.0","mode":"trace","createdAt":1,"label":"/app/index.php","time":6,"peakMemory":0,"droppedCalls":0,"outside":[0,0,0],"functions":[["include /app/index.php","/app/index.php",1],["b","/app/index.php",2],["c","/app/index.php",3],["late","/app/index.php",4]],"nodes":[[-1,0,1,1,0,0],[0,1,2,1,0,0],[0,2,1,1,0,0],[2,1,1,1,0,0],[1,3,1,1,0,0],[0,3,1,1,0,0]]}',
+        );
+        const { functions } = analyze(profile);
+        const name = (id: number | null) => (id === null ? null : functions[id]?.name);
+
+        expect(functions.map((row) => row.name.split(' ')[0])).toEqual(['include', 'b', 'c', 'late']);
+        expect(functions[0]?.callees.map((call) => name(call.callee))).toEqual(['b', 'c', 'late']);
+        expect(functions[1]?.callers.map((call) => name(call.caller)?.split(' ')[0])).toEqual(['include', 'c']);
+        expect(functions[3]?.callers.map((call) => name(call.caller)?.split(' ')[0])).toEqual(['b', 'include']);
+    });
+});
+
 describe('analyze', () => {
     it('counts the outermost calls of a recursion only, per function and per pair', () => {
         const table = analyze(

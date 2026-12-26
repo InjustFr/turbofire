@@ -8,7 +8,7 @@ export {
     type SampleCall,
     type SampleFunctionRow,
 } from './analyze.ts';
-export { inflated, mainCaller, visible } from './shared.ts';
+export { inflated, isGarbageCollection, mainCaller, visible } from './shared.ts';
 export {
     compare,
     LINE_NUMBERS,
