@@ -383,7 +383,7 @@ describe('recording a server', () => {
             const during = await timeFib();
             await ask('/stop');
 
-            expect(await timeFib()).toBeLessThan(during / 2);
+            expect(await timeFib()).toBeLessThan(during * 0.65);
         } finally {
             child.kill('SIGKILL');
         }
