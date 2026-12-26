@@ -8,6 +8,19 @@ export interface Tree {
     times: Float64Array;
 }
 
+export function lift({ parents, rows, times }: Tree, entry: number): void {
+    const removed = new Float64Array(parents.length);
+    for (let node = parents.length - 1; node >= 0; node--) {
+        const whole = times[node] as number;
+        times[node] = whole - (removed[node] as number);
+        const parent = parents[node] as number;
+        if (parent === -1) continue;
+        const lifted = rows[node] === entry;
+        removed[parent] = (removed[parent] as number) + (lifted ? whole : (removed[node] as number));
+        if (lifted) parents[node] = -1;
+    }
+}
+
 export function path({ parents, rows, times }: Tree, target: number, caller: number | null | undefined): { ids: number[]; several: boolean } {
     const under = new Uint8Array(parents.length);
     let best = -1;

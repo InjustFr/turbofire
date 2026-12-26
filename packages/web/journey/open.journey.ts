@@ -25,6 +25,24 @@ function record(rules: number): string {
     return found;
 }
 
+function deep(levels: number): string {
+    const each = Array.from({ length: levels }, (_, level) => level);
+    return JSON.stringify({
+        format: 'turbofire/1',
+        runtime: 'php',
+        runtimeVersion: '8.5.0',
+        mode: 'trace',
+        createdAt: 1,
+        label: 'deep.php',
+        time: levels,
+        peakMemory: 0,
+        droppedCalls: 0,
+        outside: [0, 0, 0],
+        functions: each.map((level) => [`level${level}`, '/deep.php', level + 1]),
+        nodes: each.map((level) => [level - 1, level, 1, 1, 0, 0]),
+    });
+}
+
 let server: ChildProcess;
 let address = '';
 let before = '';
@@ -37,6 +55,7 @@ test.beforeAll(async () => {
     before = record(100);
     after = record(50);
     writeFileSync(join(profiles, 'broken.json'), '{"format":"turbofire/1","runtime":"php","mode":"trace",');
+    writeFileSync(join(profiles, 'deep.json'), deep(20));
     server = spawn(bin, ['open', before]);
     address = await new Promise((done, failed) => {
         let output = '';
@@ -186,6 +205,16 @@ test('the same path with the keyboard only', async ({ page }) => {
         await expect(select).toBeFocused();
     }
     await compared(page);
+});
+
+test('folding a deep graph with the keyboard keeps a way back into it', async ({ page }) => {
+    await page.goto(`${address.split('#')[0] ?? ''}#/overview?profile=deep.json`);
+    await press(page, 'Show all levels', 'button');
+    await block(page, 'level0').focus();
+    for (let level = 0; level < 15; level++) await page.keyboard.press('ArrowDown');
+    await expect(block(page, 'level15')).toBeFocused();
+    await press(page, 'Show 12 levels', 'button');
+    await expect(block(page, 'level0')).toHaveAttribute('tabindex', '0');
 });
 
 test('a broken file says why and leads back to the list', async ({ page }) => {

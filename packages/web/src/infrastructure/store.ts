@@ -39,7 +39,7 @@ import type { LinkOrder } from './protocol.ts';
 import { flame } from '../domain/flame.ts';
 import { entryName } from '../domain/format.ts';
 import { hottest, named, sentence } from '../domain/sentence.ts';
-import { path, type Tree } from '../domain/stack.ts';
+import { lift, path, type Tree } from '../domain/stack.ts';
 import { verdict } from '../domain/verdict.ts';
 import { differences, differs, matcher, order, page, PAGE_SIZE, sortKey } from '../domain/table.ts';
 
@@ -126,14 +126,20 @@ export function load(text: string): Loaded {
                   droppedCalls: 0,
                   inflatedTotal: false,
               };
-    const entry = functions.find((fn) => entryName(fn.name, fn.file, summary.label) !== fn.name);
-    if (entry) entry.name = entryName(entry.name, entry.file, summary.label);
+    const rows = nodeRows(profile);
+    const tree = { parents, rows, times };
+    const entry = functions.findIndex((fn, id) => (sampled || id === rows[0]) && entryName(fn.name, fn.file, summary.label) !== fn.name);
+    const script = functions[entry];
+    if (script) {
+        script.name = entryName(script.name, script.file, summary.label);
+        if (sampled) lift(tree, entry);
+    }
     const found = analysis.functions.findIndex(isGarbageCollection);
     const collector = found === -1 ? null : found;
     return {
         summary,
         functions,
-        tree: { parents, rows: nodeRows(profile), times },
+        tree,
         mains,
         collector,
         slowest: hottest(functions, collector),
@@ -187,6 +193,7 @@ function flameOf(loaded: Loaded, least: number): Overview['flame'] {
     }
     const names: Record<number, string> = {};
     for (const { id } of drawn.blocks) if (id !== null) names[id] = (functions[id] as Fn).name;
+    if (slowest !== null) names[slowest] = (functions[slowest] as Fn).name;
     return { ...drawn, names };
 }
 

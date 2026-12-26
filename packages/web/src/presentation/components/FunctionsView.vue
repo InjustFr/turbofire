@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch, watchEffect } from 'vue';
+import { ref, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import { reading } from '../../application/useReading.ts';
 import { useWorker } from '../../application/useWorker.ts';
 import { useFormat } from '../useFormat.ts';
+import { useNothing } from '../useNothing.ts';
 import FunctionTable from './FunctionTable.vue';
 import LoadState from './LoadState.vue';
 import NoteLine from './NoteLine.vue';
@@ -30,12 +31,7 @@ watchEffect(() => {
     if (data.value) reading.value = data.value.summary;
 });
 
-const nothing = computed(() => {
-    const summary = data.value?.summary;
-    if (!summary) return '';
-    if (summary.functionCount === 0) return t('say.empty');
-    return summary.time === 0 ? t('say.noTime') : '';
-});
+const nothing = useNothing(() => data.value?.summary);
 
 const field = ref<HTMLInputElement>();
 

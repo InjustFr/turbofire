@@ -63,6 +63,85 @@ describe('the figures of the page', () => {
         });
     });
 
+    const traced = (functions: unknown[], nodes: unknown[], time = 100): string =>
+        JSON.stringify({
+            format: 'turbofire/1',
+            runtime: 'php',
+            runtimeVersion: '8.5.0',
+            mode: 'trace',
+            createdAt: 1,
+            label: 'GET /',
+            time,
+            peakMemory: 0,
+            droppedCalls: 0,
+            outside: [0, 0, 0],
+            functions,
+            nodes,
+        });
+
+    it('do not take an included file for the entry script when the first call is not an include', () => {
+        const text = traced(
+            [['{closure:/site/index.php:3}', '/site/index.php', 3], ['include /site/config.php', '/site/config.php', 1]],
+            [[-1, 0, 1, 60, 0, 0], [0, 1, 1, 40, 0, 0]],
+        );
+        expect(overview(load(text), 'call', 'asc', 0.005).table.rows.map((row) => row.name)).toEqual([
+            '{closure:/site/index.php:3}',
+            'include /site/config.php',
+        ]);
+    });
+
+    it('sort the callers before paging them, and return to call order', () => {
+        const count = 101;
+        const ids = Array.from({ length: count }, (_, index) => index);
+        const text = traced(
+            [...ids.map((id) => [`f${id}`, '/a.php', id + 1]), ['leaf', '/a.php', 500]],
+            [...ids.map((id) => [-1, id, 1, 1, 0, 0]), ...ids.map((id) => [id, count, id + 1, 1, 0, 0])],
+            2 * count,
+        );
+        const loaded = load(text);
+        const callers = (sort: 'call' | 'calls', dir: 'asc' | 'desc') =>
+            detail(loaded, count, { page: 1, sort, dir }, ORDER)?.callers.rows.slice(0, 3).map((row) => row.calls);
+        expect(callers('calls', 'desc')).toEqual([101, 100, 99]);
+        expect(callers('calls', 'asc')).toEqual([1, 2, 3]);
+        expect(callers('call', 'desc')).toEqual([1, 2, 3]);
+    });
+
+    it('draw no graph without a call or without time', () => {
+        for (const text of [traced([['f', '/a.php', 1]], [[-1, 0, 1, 0, 0, 0]], 0), traced([], [], 0)]) {
+            expect(overview(load(text), 'call', 'asc', 0.005).flame).toBeNull();
+        }
+    });
+
+    it('put the entry script of a sampled profile on top, and name the slowest function even when it is not drawn', () => {
+        const text = JSON.stringify({
+            format: 'turbofire/1',
+            runtime: 'node',
+            runtimeVersion: '22.16.0',
+            mode: 'sample',
+            createdAt: 1,
+            label: '/app/run.js',
+            timeInterval: 1000,
+            memoryInterval: 1000,
+            counts: false,
+            time: 1000,
+            idle: 0,
+            outside: [0, 0],
+            functions: [
+                ['run', 'node:internal/modules/esm/module_job', 1, null],
+                ['module /app/run.js', '/app/run.js', 1, null],
+                ['work', '/app/run.js', 2, null],
+                ['(garbage collector)', null, 0, null],
+            ],
+            nodes: [[-1, 0, 2, 0], [0, 1, 995, 0], [1, 2, 3, 0], [-1, 3, 0, 0]],
+        });
+        const loaded = load(text);
+        const shown = overview(loaded, 'call', 'asc', 0.005).flame;
+        const script = shown?.blocks.find((block) => block.id === 1);
+        expect(script).toMatchObject({ level: 0, width: 0.998 });
+        expect(detail(loaded, 2, ORDER, ORDER)?.stack.map((each) => each.name)).toEqual(['run.js', 'work']);
+        expect(overview(loaded, 'call', 'asc', 0.999).flame?.names).toMatchObject({ 1: 'run.js' });
+    });
+
     it('name the function of each node', () => {
         const profile = readProfile(PHP_PROFILE);
         const rows = nodeRows(profile);

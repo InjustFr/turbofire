@@ -17,7 +17,7 @@ const { t } = useI18n();
 const { count, duration, size } = useFormat();
 const address = useAddress();
 const narrow = useNarrow();
-const compact = useNarrow('80rem');
+const compact = useNarrow('90rem');
 
 const columns = computed<Column[]>(() => {
     const column = (key: string, text: string, numeric = true): Column => ({

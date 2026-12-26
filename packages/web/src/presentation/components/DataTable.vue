@@ -56,7 +56,9 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
                         :class="[`table__cell--${column.key}`, { 'table__cell--number': column.numeric }]"
                         :data-column="column.key"
                     >
-                        <slot name="cell" :row="row" :column="column" />
+                        <div :class="`table__box table__box--${column.key}`">
+                            <slot name="cell" :row="row" :column="column" />
+                        </div>
                     </td>
                 </tr>
             </tbody>
@@ -133,6 +135,21 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     min-width: 11rem;
 }
 
+.table__box--name,
+.table__box--caller {
+    overflow-x: auto;
+    margin: calc(-1 * var(--space-4));
+    padding: var(--space-4);
+}
+
+.table__box--name {
+    max-width: min(24rem, 26vw);
+}
+
+.table__box--caller {
+    max-width: min(14rem, 16vw);
+}
+
 .table__row--hot {
     background: var(--hot-soft);
 }
@@ -150,6 +167,10 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 
     .table__cell--name {
         min-width: 7rem;
+    }
+
+    .table__box--name {
+        max-width: 40vw;
     }
 }
 </style>

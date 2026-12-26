@@ -6,6 +6,7 @@ import { useWorker } from '../../application/useWorker.ts';
 import type { ComparisonSummary, Figure } from '../../domain/model.ts';
 import { useFormat } from '../useFormat.ts';
 import type { Column } from '../columns.ts';
+import { useNarrow } from '../useNarrow.ts';
 import DataTable from './DataTable.vue';
 import DifferenceDetail from './DifferenceDetail.vue';
 import FigureChange from './FigureChange.vue';
@@ -20,6 +21,7 @@ const props = defineProps<{ before: string; after: string }>();
 const { t } = useI18n();
 const { count, duration, size, date } = useFormat();
 const address = useAddress();
+const narrow = useNarrow();
 const pair = () => ({ before: props.before, after: props.after });
 const summary = useWorker('compare', pair);
 const differences = useWorker('differences', () => ({
@@ -48,11 +50,10 @@ const warnings = computed(() => {
         { name: t('compare.sideBefore'), side: value.before },
         { name: t('compare.sideAfter'), side: value.after },
     ];
-    const both = (field: 'label' | 'runtimeVersion') => ({ before: value.before[field], after: value.after[field] });
+    const versions = { before: value.before.runtimeVersion, after: value.after.runtimeVersion };
     return [
         ...sides.filter(({ side }) => side.droppedCalls > 0).map(({ name, side }) => t('compare.dropped', { name, dropped: side.droppedCalls })),
-        value.labelsDiffer ? t('compare.labels', both('label')) : '',
-        value.versionsDiffer ? t('compare.versions', both('runtimeVersion')) : '',
+        value.versionsDiffer ? t('compare.versions', versions) : '',
         value.pathsDiffer ? t('compare.paths') : '',
         ...sides.filter(({ side }) => side.empty).map(({ name }) => t('compare.noCalls', { name })),
     ].filter(Boolean);
@@ -89,6 +90,12 @@ function retry(): void {
     <LoadState v-if="!data || loading" :loading="loading" :failure="failure" @retry="retry" />
     <div v-if="data" :aria-busy="loading">
         <VerdictLine :verdict="data.verdict" />
+        <NoteLine v-if="data.labelsDiffer" warning>
+            <i18n-t keypath="compare.labels" scope="global" tag="span">
+                <template #before><FullName :text="data.before.label" /></template>
+                <template #after><FullName :text="data.after.label" /></template>
+            </i18n-t>
+        </NoteLine>
         <NoteLine v-for="warning in warnings" :key="warning" warning>{{ warning }}</NoteLine>
         <NoteLine v-if="data.inflated.length > 0" warning><NameList keypath="warn.inflated" :names="data.inflated" /></NoteLine>
         <section class="panel">
@@ -136,7 +143,7 @@ function retry(): void {
                     <template #cell="{ row, column }">
                         <template v-if="column.key === 'name'">
                             <strong>
-                                <FullName :text="row.name" :to="{ path: '/compare', query: { ...$route.query, fn: row.id } }" />
+                                <FullName :text="row.name" :most="narrow ? 18 : undefined" :to="{ path: '/compare', query: { ...$route.query, fn: row.id } }" />
                             </strong>
                             <span v-if="row.status !== 'both'" class="mark">{{ t(row.status === 'new' ? 'compare.isNew' : 'compare.isGone') }}</span>
                             <small v-if="row.groupedBefore > 1 || row.groupedAfter > 1">

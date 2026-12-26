@@ -201,6 +201,10 @@ function inOrder(list: 'callers' | 'callees'): void {
     gap: 0 var(--space-16);
 }
 
+.detail__lists :deep(.table__box--name) {
+    max-width: min(16rem, 40vw);
+}
+
 .detail__head {
     display: flex;
     flex-wrap: wrap;

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, watchEffect } from 'vue';
+import { watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { useAddress } from '../../application/useAddress.ts';
 import { reading } from '../../application/useReading.ts';
 import { useWorker } from '../../application/useWorker.ts';
 import { useFormat } from '../useFormat.ts';
+import { useNothing } from '../useNothing.ts';
 import { useNarrow } from '../useNarrow.ts';
 import FigureCards from './FigureCards.vue';
 import FlameGraph from './FlameGraph.vue';
@@ -30,12 +31,7 @@ watchEffect(() => {
     if (data.value) reading.value = data.value.summary;
 });
 
-const nothing = computed(() => {
-    const summary = data.value?.summary;
-    if (!summary) return '';
-    if (summary.functionCount === 0) return t('say.empty');
-    return summary.time === 0 ? t('say.noTime') : '';
-});
+const nothing = useNothing(() => data.value?.summary);
 </script>
 
 <template>

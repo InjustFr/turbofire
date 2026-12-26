@@ -35,6 +35,15 @@ const shown = computed(() => {
     return end === -1 ? blocks : blocks.slice(0, end);
 });
 const hotName = computed(() => (props.slowest === null ? undefined : props.flame.names[props.slowest]));
+const hotShown = computed(() => shown.value.some((block) => block.id !== null && block.id === props.slowest));
+
+function toggle(): void {
+    expanded.value = !expanded.value;
+    if (!expanded.value && (props.flame.blocks[current.value]?.level ?? 0) >= FIRST_LEVELS) {
+        current.value = 0;
+        read.value = '';
+    }
+}
 
 const nameOf = (block: FlameBlock): string => (block.id === null ? '' : (props.flame.names[block.id] as string));
 
@@ -108,7 +117,7 @@ async function move(event: KeyboardEvent): Promise<void> {
             </div>
         </div>
         <p class="flame__read">{{ read || t('flame.hint') }}</p>
-        <p v-if="hotName !== undefined && flame.hotLevel !== null" class="flame__legend">
+        <p v-if="hotShown && hotName !== undefined" class="flame__legend">
             <span class="flame__swatch" aria-hidden="true" />
             <i18n-t keypath="flame.slowest" scope="global" tag="span">
                 <template #name><FullName :text="hotName" :most="48" /></template>
@@ -117,7 +126,7 @@ async function move(event: KeyboardEvent): Promise<void> {
         <p class="flame__about">
             <template v-if="flame.levels > FIRST_LEVELS">
                 <span>{{ t('flame.levels', { count: count(flame.levels) }, flame.levels) }}</span>
-                <span v-if="!expanded">{{ t('flame.first', { count: FIRST_LEVELS }) }}</span>
+                <span v-if="!expanded && flame.drawn > FIRST_LEVELS">{{ t('flame.first', { count: levels }) }}</span>
                 <i18n-t v-if="hotName !== undefined && flame.hotLevel !== null" keypath="flame.appears" scope="global" tag="span">
                     <template #name><FullName :text="hotName" :most="48" /></template>
                     <template #level>{{ count(flame.hotLevel) }}</template>
@@ -126,7 +135,7 @@ async function move(event: KeyboardEvent): Promise<void> {
             <span v-if="flame.capped">{{ t('flame.capped', { count: count(flame.levels - flame.drawn) }, flame.levels - flame.drawn) }}</span>
             <span v-if="flame.tooNarrow > 0">{{ t('flame.narrow', { count: count(flame.tooNarrow) }, flame.tooNarrow) }}</span>
         </p>
-        <button v-if="flame.drawn > FIRST_LEVELS" type="button" class="button" :aria-expanded="expanded" @click="expanded = !expanded">
+        <button v-if="flame.drawn > FIRST_LEVELS" type="button" class="button" :aria-expanded="expanded" @click="toggle">
             {{ expanded ? t('flame.fewer', { count: FIRST_LEVELS }) : t('flame.all') }}
         </button>
     </section>
