@@ -1,13 +1,17 @@
 import { analyze, nodeRows, readProfile } from '@turbofire/profile';
 import { describe, expect, it } from 'vitest';
 import { NODE_PROFILE } from '../../profile/tests/node-profile.ts';
-import { PHP_PROFILE } from '../../profile/tests/php-profile.ts';
+import { PHP_PROFILE, PHP_SAMPLE_PROFILE } from '../../profile/tests/php-profile.ts';
 import { callsPage, flamePage } from '../src/infrastructure/graphs.ts';
 import { detail, load, overview } from '../src/infrastructure/store.ts';
 
 const ORDER = { page: 1, sort: 'call', dir: 'desc' } as const;
 
 describe('the figures of the page', () => {
+    it('are refused for a sampled PHP profile, rather than shown with a memory of 0', () => {
+        expect(() => load(PHP_SAMPLE_PROFILE)).toThrow('read it with turbofire report');
+    });
+
     it('never name the collector as the slowest, state its share apart, and name the entry script by its file', () => {
         const text = JSON.stringify({
             format: 'turbofire/1',

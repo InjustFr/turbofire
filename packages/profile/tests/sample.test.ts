@@ -10,6 +10,7 @@ import {
     type SampleProfile,
 } from '../src/index.ts';
 import { NODE_PROFILE } from './node-profile.ts';
+import { PHP_SAMPLE_PROFILE } from './php-profile.ts';
 
 const valid = {
     format: 'turbofire/1',
@@ -64,6 +65,24 @@ describe('a sample profile', () => {
         expect(rows.find((row) => row.name === 'build')?.calls).toBe(1);
     });
 
+    it('reads a profile written by the PHP extension, with null for what PHP does not measure', () => {
+        const profile = sample(PHP_SAMPLE_PROFILE);
+        const rows = analyze(profile).functions;
+
+        expect(profile).toMatchObject({ memoryInterval: null, estimatedIdle: null, droppedSamples: 0 });
+        expect(profile.outside.estimatedMemory).toBeNull();
+        expect(rows.find((row) => row.name === 'page')).toMatchObject({
+            calls: null,
+            self: { estimatedTime: 0, estimatedMemory: null },
+            inclusive: { estimatedTime: 10733833, estimatedMemory: null },
+        });
+        expect(rows.find((row) => row.name === 'md5')?.callers[0]?.inclusive.estimatedMemory).toBeNull();
+    });
+
+    it('gives null for dropped samples when the profile does not count them', () => {
+        expect(sample(NODE_PROFILE).droppedSamples).toBeNull();
+    });
+
     it('estimates each function once through recursion, and keeps unsampled counts', () => {
         const [f, g, unseen] = analyze(sample(JSON.stringify(valid))).functions;
 
@@ -92,6 +111,11 @@ describe('a sample profile', () => {
         [{ idle: -1 }, 'idle: expected a non-negative exact integer'],
         [{ timeInterval: 0 }, 'timeInterval: expected an exact integer of at least 1'],
         [{ memoryInterval: undefined }, 'memoryInterval: expected an exact integer of at least 1'],
+        [{ memoryInterval: null }, 'outside memory: expected null, as memoryInterval is null'],
+        [{ memoryInterval: null, outside: [10, null] }, 'nodes[0] self memory: expected null, as memoryInterval is null'],
+        [{ outside: [10, null] }, 'outside memory: expected a non-negative exact integer'],
+        [{ nodes: [[-1, 0, 1, null]] }, 'nodes[0] self memory: expected a non-negative exact integer'],
+        [{ droppedSamples: null }, 'droppedSamples: expected a non-negative exact integer'],
         [{ outside: [10, 1, 0] }, 'outside: expected an array of 2 figures'],
         [{ outside: [-1, 1] }, 'outside time: expected a non-negative exact integer'],
         [{ functions: [['secret', null, 1]] }, 'functions[0]: expected an array [name, file, line, calls]'],
@@ -114,6 +138,10 @@ describe('a sample profile', () => {
         expectTypeOf<SampleProfile['nodes'][number]>().not.toHaveProperty('calls');
         expectTypeOf<SampleFunctionRow['self']>().not.toHaveProperty('time');
         expectTypeOf<SampleCall>().not.toHaveProperty('calls');
+        expectTypeOf<SampleProfile['estimatedIdle']>().toEqualTypeOf<number | null>();
+        expectTypeOf<SampleProfile['memoryInterval']>().toEqualTypeOf<number | null>();
+        expectTypeOf<SampleProfile['droppedSamples']>().toEqualTypeOf<number | null>();
+        expectTypeOf<SampleFunctionRow['self']['estimatedMemory']>().toEqualTypeOf<number | null>();
         expectTypeOf<SampleFunctionRow['calls']>().toEqualTypeOf<number | null>();
         expectTypeOf<SampleAnalysis['functions'][number]>().not.toHaveProperty('timePerCall');
     });

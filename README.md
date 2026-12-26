@@ -1,6 +1,6 @@
 # Turbofire
 
-A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
+A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee, or, at a much lower cost, estimates the time by sampling. For Node it estimates time and memory by sampling, and can count calls per function.
 
 **Status: early.** The PHP extension and the Node agent work and are tested. The `run`, `report` and `open` commands (the web interface), comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface draws a flame graph on the overview, a call graph of who calls whom, and a full page flame graph with zoom and search, both in time or memory.
 
@@ -21,7 +21,7 @@ npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
 
 `run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
 
-`report <profile>` reads a PHP or [Node](#node) profile and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (for PHP, how much each one raised the peak) and calls.
+`report <profile>` reads a PHP or [Node](#node) profile and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (for a traced PHP profile, how much each one raised the peak) and calls. A [sampled](#sampling) PHP profile has no memory and no calls.
 
 | Option | Default | |
 |---|---|---|
@@ -93,7 +93,7 @@ A time difference marked "noise?" is under a quarter of the smaller value or und
 - Call count differences are **exact**, unless a profile dropped calls, which is said.
 - Time differences are **not**: they come from two single runs. A difference under a quarter of the smaller value, or under a hundredth of the larger total time, is marked `noise?` and left out of the time rankings. Larger ones can be noise too, above all on a busy machine: run each version several times before concluding.
 - Functions are matched by name and file, so lines added above them change nothing. Closures of one function share their name and are compared as one group. A renamed or moved function shows as gone and new.
-- Both profiles must come from the same runtime. Sampled Node profiles cannot be compared yet.
+- Both profiles must come from the same runtime. Sampled profiles cannot be compared yet.
 
 ### Web interface
 
@@ -130,9 +130,39 @@ curl -H 'X-Turbofire: change-me' https://localhost/slow-page
 |---|---|---|
 | `turbofire.token` | empty | no token, no web profiling |
 | `turbofire.output_dir` | `/tmp/turbofire` | where profiles go |
-| `turbofire.max_nodes` | `1000000` | size limit of the call tree; a profile says how many calls it dropped |
+| `turbofire.max_nodes` | `1000000` | size limit of the call tree; a profile says how many calls, or samples, did not fit |
 
 Profiles hold function names, file paths and the request path. They never hold arguments, query strings or headers.
+
+#### Sampling
+
+Tracing times every call, so a function called a million times is charged for the cost of watching it. Sampling reads the PHP stack about every millisecond instead. Choose it when the recording starts:
+
+```sh
+TURBOFIRE_TRACE=1 TURBOFIRE_MODE=sample php -d extension=$PWD/extension/modules/turbofire.so your-script.php
+TURBOFIRE_MODE=sample npx turbofire run your-script.php
+curl -H 'X-Turbofire: change-me' -H 'X-Turbofire-Mode: sample' https://localhost/slow-page
+```
+
+`TURBOFIRE_MODE` and `X-Turbofire-Mode` take `trace` (the default, also when absent or empty) or `sample`. Any other value records nothing and says so in PHP's error log. A sampled profile follows the same rules as a trace: same folder and file names, mode 0600, nothing from the request but its path.
+
+Which to pick:
+
+- **Sampling** to learn where the time goes, above all in busy code with many small calls, or on a heavy page.
+- **Tracing** to learn how many times each function is called (a function "called too often"), how much memory it takes, or to see functions too brief to be sampled.
+
+What a sampled PHP profile is and is not:
+
+- Times are **estimates**. There are no call counts and no memory: the profile holds `null`, never 0.
+- Waiting (`sleep`, a query) counts in the function that waits, as in tracing.
+- PHP is only read where it can be interrupted: at the start of a function, at each turn of a loop and after a built-in function. A user function with no loop and no call inside therefore has its time counted in its caller.
+- A long step PHP cannot interrupt (copying a large string) may be counted in the next built-in function called by the same function, or in a function called next if its body starts with a loop: PHP cannot tell then whether that loop has already turned. Just before `Fiber::suspend()` it counts in the code that resumed the fiber; just before `Generator::next()` or `send()` it may count in the generator.
+- On PHP 8.4 and later a built-in function has its own time; those PHP runs without a call frame (`strlen`, `in_array` and the like) count in their caller. On PHP 8.3 built-in functions are not charged: their time counts in the function that called them, and one is listed only when it calls PHP code back.
+- Only the innermost 1024 frames of a deeper stack are kept, so such a call path starts in the middle.
+- A sampled web request also pays the "token set" cost below.
+- A forked child writes no profile; its parent's is complete.
+- With opcache's function JIT and register allocation (`opcache.jit=function`), PHP can lose local variables whenever it is interrupted, so sampling refuses to start and says so in the error log. The tracing JIT is fine.
+- `turbofire report` and `turbofire mcp` read it. `turbofire open` does not yet.
 
 ### Node
 
@@ -338,19 +368,21 @@ If no profile appears and the container log says `turbofire: cannot write to tur
 
 ### PHP
 
-CPU time of the whole process, PHP 8.6 on an Apple Silicon laptop, fastest of 11 interleaved runs (`make bench`):
+CPU time of the whole process, PHP 8.6 on an Apple Silicon laptop, fastest of 31 interleaved runs (`make bench`):
 
-| | No token | Token set, request not traced | Tracing |
-|---|---|---|---|
-| PHP-Parser, 60 files printed again | +1.4% | +9.0% | +19% |
-| Sorting and rendering orders, 1.9 million calls | +0.3% | +2.5% | +39% |
-| 2 million calls to an empty function | -0.9% | +8.7% | +67% |
+| | No token | Token set, request not traced | Tracing | Sampling |
+|---|---|---|---|---|
+| PHP-Parser, 60 files printed again | +0.6% | +3.0% | +16% | +0.8% |
+| Sorting and rendering orders, 1.9 million calls | +3.6% | +7.6% | +42% | +4.0% |
+| 2 million calls to an empty function | +1.0% | +8.8% | +71% | +5.3% |
 
-Differences under about 2% are noise.
+All figures come from one series of 31 runs on a loaded machine, so read differences under 5% as noise: the next series gave sampling +6%, +1% and +3%. Sampling includes its thread and the writing of the profile; in instructions it adds under 2%. The sampling column is the command line: a sampled web request adds the "token set" cost. Sampling was not measured on Linux.
 
 On Linux (thread-safe PHP 8.5 in a container on the same laptop), tracing cost about +20% on PHP-Parser and +63% on the orders. That run was noisier, by up to 10% either way, so take it as an order of magnitude.
 
 Tracing adds some 30 to 40 ns to a call on macOS and 70 to 95 ns on Linux. A function called a million times therefore looks slower than it is, while its count stays exact. Measure your own machine with `make bench`.
+
+Pick sampling to ask where the time goes in busy code, tracing to ask for call counts, memory or what is called too often.
 
 ### Node
 
@@ -366,6 +398,17 @@ The machine was loaded: between two series the sampling figure on the orders mov
 ## Why trust the numbers
 
 - `make accuracy` runs random programs whose call counts are known in advance, and compares memory and time with PHP's own functions.
+- `make accuracy` also samples programs that measure themselves with their own clock, each running over a second, and fails when a share is off:
+
+  | Program | Reference | Tolerance |
+  |---|---|---|
+  | Three functions sharing the time 60/30/10 | the program's clock | 5 points |
+  | One function under two callers | the same | 5 points |
+  | A long built-in call beside PHP code | the same | 5 points |
+  | Time split between a fiber and its caller | the same | 5 points |
+  | 10 million tiny calls against a loop that calls nothing | the same program without the extension | 5 points |
+
+  On the last one tracing gives the calling function about 75% of the time where it takes about 48% without a profiler, and sampling says 48%.
 - `make prove` checks the call-tree engine with the [CBMC](https://www.cprover.org/cbmc/) model checker, then breaks the engine in seven ways and requires each to be caught. Its bounds and assumptions are [written down](.claude/skills/verify-turbofire-engine/SKILL.md).
 
 The Node agent's tests (`make ts`) compare it with answers it did not compute:
