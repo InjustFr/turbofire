@@ -59,8 +59,12 @@ describe('readProfile', () => {
         expect(table.map((row) => row.calls)).toEqual([1, 3, 3, 5, 1, 1]);
     });
 
-    it.each(['', '{"format":"turbofire/1",', 'secret', '[]', 'null', '1', '"secret"'])('refuses %j', (text) => {
-        expect(refusal(text)).toMatch(/^not a profile: /);
+    it.each(['', '{"format":"turbofire/1",', 'secret'])('refuses %j', (text) => {
+        expect(refusal(text)).toBe('not a profile: the text is not valid JSON');
+    });
+
+    it.each(['[]', 'null', '1', '"secret"'])('refuses %j', (text) => {
+        expect(refusal(text)).toBe('not a profile: the JSON is not an object');
     });
 
     it.each<[object, string]>([
@@ -95,6 +99,24 @@ describe('readProfile', () => {
         [{ time: 11 }, 'time: the self times plus the outside time do not equal it'],
         [node([-1, 0, 1, 6, Number.MAX_SAFE_INTEGER, 0]), 'nodes: figures too large to be added exactly'],
         [node([-1, 0, 1, 6, -Number.MAX_SAFE_INTEGER, 0]), 'nodes: figures too large to be added exactly'],
+        [
+            {
+                nodes: [
+                    [-1, 0, Number.MAX_SAFE_INTEGER, 6, 0, 0],
+                    [-1, 0, 1, 0, 0, 0],
+                ],
+            },
+            'nodes: figures too large to be added exactly',
+        ],
+        [
+            {
+                nodes: [
+                    [-1, 0, 1, 6, 0, Number.MAX_SAFE_INTEGER],
+                    [-1, 0, 1, 0, 0, 1],
+                ],
+            },
+            'nodes: figures too large to be added exactly',
+        ],
     ])('refuses %j', (change, message) => {
         expect(refusal(changed(change))).toBe(message);
     });
