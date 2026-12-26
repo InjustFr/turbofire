@@ -1,0 +1,40 @@
+<?php
+declare(strict_types=1);
+$rounds = (int) ($argv[1] ?? 15);
+$extension = realpath(__DIR__ . '/../extension/modules/turbofire.so') ?: exit("build the extension first\n");
+$dir = sys_get_temp_dir() . '/turbofire-bench-' . bin2hex(random_bytes(4));
+$load = ['-d', "extension=$extension", '-d', "turbofire.output_dir=$dir"];
+$modes = ['off' => [[], []], 'installed' => [$load, []], 'armed' => [$load, ['TURBOFIRE_TRACE' => '0']], 'tracing' => [$load, ['TURBOFIRE_TRACE' => '1']]];
+$counts = PHP_OS_FAMILY === 'Darwin';
+$run = function (string $workload, string $mode) use ($modes, $counts): ?array {
+    [$options, $env] = $modes[$mode];
+    $before = getrusage(1);
+    $process = proc_open([...($counts ? ['/usr/bin/time', '-l'] : []), PHP_BINARY, '-n', '-d', 'memory_limit=-1', '-d', 'opcache.enable_cli=1', '-d', 'error_reporting=0', ...$options, $workload], [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + array_diff_key(getenv(), ['TURBOFIRE_TRACE' => 1]));
+    $report = stream_get_contents($pipes[2]);
+    if (proc_close($process) !== 0) { return null; }
+    $after = getrusage(1);
+    $cpu = 0;
+    foreach (['ru_utime', 'ru_stime'] as $key) { $cpu += ($after["$key.tv_sec"] - $before["$key.tv_sec"]) * 1000 + ($after["$key.tv_usec"] - $before["$key.tv_usec"]) / 1000; }
+    return ['cpu' => $cpu, 'instructions' => preg_match('/(\d+)\s+instructions retired/', $report, $found) ? $found[1] / 1e6 : null];
+};
+printf("PHP %s, %d interleaved rounds. Whole process, start-up and writing the profile included.\ncpu = fastest run in ms, instr = median millions of instructions\n", PHP_VERSION, $rounds);
+$median = function (array $values): float { sort($values); return $values[intdiv(count($values), 2)]; };
+foreach (glob(__DIR__ . '/workloads/*.php') as $workload) {
+    $name = basename($workload, '.php');
+    if ($run($workload, 'off') === null) { echo "$name skipped\n"; continue; }
+    $times = [];
+    for ($i = 0; $i < $rounds; $i++) {
+        $order = array_keys($modes);
+        shuffle($order);
+        foreach ($order as $mode) { $times[$mode][] = $run($workload, $mode) ?? exit("$name failed in mode $mode\n"); }
+    }
+    $files = glob("$dir/*.json");
+    $calls = array_sum(array_column(json_decode(file_get_contents($files[0]), true)['nodes'], 2));
+    array_map(unlink(...), $files);
+    printf("\n%s, %s calls\n", $name, number_format($calls));
+    foreach ($times as $mode => $_) { $cpu[$mode] = min(array_column($times[$mode], 'cpu')); $instructions[$mode] = $median(array_column($times[$mode], 'instructions')); }
+    foreach (array_keys($modes) as $mode) {
+        printf("  %-10s cpu %7.1f %+6.1f%%   instr %8.1f %+6.1f%%   %5.1f ns/call\n", $mode, $cpu[$mode], ($cpu[$mode] / $cpu['off'] - 1) * 100, $instructions[$mode], $instructions['off'] ? ($instructions[$mode] / $instructions['off'] - 1) * 100 : 0, ($cpu[$mode] - $cpu['off']) * 1e6 / $calls);
+    }
+}
+rmdir($dir);

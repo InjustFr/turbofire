@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.DS_Store
+.env.local
+.graft/
+/profiles/
+/extension/*
+!/extension/config.m4
+!/extension/turbofire.c
+!/extension/engine.h
+!/extension/tests/
+/extension/tests/*
+!/extension/tests/*.phpt
+!/extension/tests/*.inc
+/var/
