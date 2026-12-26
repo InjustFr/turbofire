@@ -15,6 +15,6 @@ Script streams and arguments left alone, exit code and signals, profile path on 
 ## Gotchas
 
 - Each run writes in a `.run-*` folder inside `turbofire.output_dir`, then moves the profiles up.
-- Forks are found by that folder name in `/proc` (`ps` on macOS), so `run` waits for a fork that outlives the script.
+- Forks inherit file descriptor 3, open on a file in that folder. `run` waits for the PHP processes that hold it (`/proc`, or `lsof` on macOS), whatever their process title. A PHP program started in the background holds it too.
 - A SIGTERM sent to the whole process group can reach the script twice.
 - Point `PHPRC` at a folder with a `php.ini` to try other settings.

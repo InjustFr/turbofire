@@ -17,7 +17,7 @@ npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
 
 `node_modules/.bin/turbofire` also works from any other folder.
 
-`run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end.
+`run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
 
 `report <profile>` prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
 

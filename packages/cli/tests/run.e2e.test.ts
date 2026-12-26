@@ -80,7 +80,7 @@ describe('run', () => {
     });
 
     it('says that a killed script left no profile', () => {
-        const options = setup('posix_kill(getmypid(), 9);');
+        const options = setup('exec("kill -9 " . getmypid());');
         const { status, stderr } = turbofire(['run', 'script.php'], options);
         expect(status).toBe(137);
         expect(stderr).toContain('no profile was written');
@@ -92,6 +92,20 @@ describe('run', () => {
         const profiles = named(turbofire(['run', 'script.php'], options).stderr);
         expect(profiles).toHaveLength(2);
         expect(profiles.filter((profile) => calls(profile)['child'] === 1)).toHaveLength(1);
+    });
+
+    it('waits for a fork that changed its process title', () => {
+        const options = setup('function child() {} if (pcntl_fork() === 0) { cli_set_process_title("worker"); usleep(500000); child(); exit; }');
+        const profiles = named(turbofire(['run', 'script.php'], options).stderr);
+        expect(profiles).toHaveLength(2);
+        expect(readdirSync(options.profiles)).toHaveLength(2);
+    });
+
+    it('does not wait for another program left in the background', () => {
+        const started = Date.now();
+        const { status } = turbofire(['run', 'script.php'], setup('exec("sleep 20 > /dev/null 2>&1 &");'));
+        expect(status).toBe(0);
+        expect(Date.now() - started).toBeLessThan(15000);
     });
 
     it('names only its own profile when other runs share the folder', () => {
@@ -117,9 +131,21 @@ describe('run', () => {
         expect(stdout).toBe('1');
     });
 
+    it('sends SIGTERM to a script that changed its process title', async () => {
+        const options = setup('cli_set_process_title("worker"); touch("ready"); sleep(20); echo "survived";');
+        const run = spawn(BIN, ['run', 'script.php'], options);
+        let stdout = '';
+        run.stdout.on('data', (data: Buffer) => (stdout += data.toString()));
+        const code = new Promise((done) => run.on('close', done));
+        while (!existsSync(join(options.cwd, 'ready'))) await setTimeout(20);
+        run.kill('SIGTERM');
+        expect(await code).toBe(143);
+        expect(stdout).toBe('');
+    });
+
     it.each([
         ['none.php', 'none.php: no such script file'],
-        ['.', '.: no such script file'],
+        ['.', '.: it is a folder, not a script'],
     ])('does not start %s', (script, message) => {
         const { status, stderr } = turbofire(['run', script], setup(''));
         expect([status, stderr]).toEqual([1, `turbofire: ${message}\n`]);

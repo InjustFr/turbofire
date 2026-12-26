@@ -50,7 +50,7 @@ function parse(args: string[]) {
             options: { json: { type: 'boolean' }, limit: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
         });
     } catch (error) {
-        throw new UsageError((error as Error).message);
+        throw new UsageError((error as Error).message.replaceAll('\n', ' '));
     }
 }
 

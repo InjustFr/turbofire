@@ -1,14 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { constants } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { visible } from './text.ts';
 
 const REPOSITORY = resolve(import.meta.dirname, '../../..');
 const EXTENSION = join(REPOSITORY, 'extension/modules/turbofire.so');
 const MARKER = '<turbofire>';
-const PROBE = `echo "${MARKER}", json_encode([extension_loaded("turbofire"), (string) ini_get("turbofire.output_dir")]);`;
+const PROBE = `echo "${MARKER}", json_encode([extension_loaded("turbofire"), (string) ini_get("turbofire.output_dir"), PHP_BINARY]);`;
 
 class Refusal extends Error {}
 
@@ -16,7 +16,9 @@ function say(message: string): void {
     process.stderr.write(`turbofire: ${visible(message)}\n`);
 }
 
-function probe(options: string[]): [boolean, string] {
+type Probe = [loaded: boolean, folder: string, binary: string];
+
+function probe(options: string[]): Probe {
     const { error, stdout } = spawnSync('php', [...options, '-r', PROBE], {
         encoding: 'utf8',
         env: { ...process.env, TURBOFIRE_TRACE: '0' },
@@ -25,21 +27,23 @@ function probe(options: string[]): [boolean, string] {
         throw new Refusal((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'php is not on the PATH' : `php cannot be run: ${error.message}`);
     }
     const answer = stdout.lastIndexOf(MARKER);
-    return answer === -1 ? [false, ''] : (JSON.parse(stdout.slice(answer + MARKER.length).split('\n')[0] ?? '') as [boolean, string]);
+    return answer === -1 ? [false, '', ''] : (JSON.parse(stdout.slice(answer + MARKER.length).split('\n')[0] ?? '') as Probe);
 }
 
-function prepare(script: string): { options: string[]; folder: string } {
-    if (!statSync(script, { throwIfNoEntry: false })?.isFile()) throw new Refusal(`${script}: no such script file`);
+function prepare(script: string): { options: string[]; folder: string; binary: string } {
+    const stats = statSync(script, { throwIfNoEntry: false });
+    if (stats?.isDirectory()) throw new Refusal(`${script}: it is a folder, not a script`);
+    if (!stats?.isFile()) throw new Refusal(`${script}: no such script file`);
     const options: string[] = [];
-    let [loaded, folder] = probe(options);
+    let [loaded, folder, binary] = probe(options);
     if (!loaded) {
         options.push('-d', `extension=${EXTENSION}`);
-        [loaded, folder] = probe(options);
+        [loaded, folder, binary] = probe(options);
     }
     if (!loaded) {
         throw new Refusal(`the Turbofire extension is not loadable by this php; build it with: make extension (run it in ${REPOSITORY})`);
     }
-    return { options, folder: resolve(folder || '/tmp/turbofire') };
+    return { options, folder: resolve(folder || '/tmp/turbofire'), binary };
 }
 
 function privateFolder(folder: string): string {
@@ -51,25 +55,26 @@ function privateFolder(folder: string): string {
     }
 }
 
-function commandLine(pid: string): string {
+function link(path: string): string {
     try {
-        return readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+        return readlinkSync(path);
     } catch {
         return '';
     }
 }
 
-function processesOf(runFolder: string): number[] {
+function holders(marker: string, binary: string): number[] {
     if (existsSync('/proc')) {
+        const executable = realpathSync(binary);
         return readdirSync('/proc')
-            .filter((pid) => /^\d+$/.test(pid) && commandLine(pid).includes(runFolder))
+            .filter((pid) => /^\d+$/.test(pid) && link(`/proc/${pid}/fd/3`) === marker && link(`/proc/${pid}/exe`) === executable)
             .map(Number);
     }
-    const { stdout } = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,args='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    return stdout
-        .split('\n')
-        .filter((line) => line.includes(runFolder))
-        .map((line) => Number.parseInt(line, 10));
+    const names = [basename(binary), basename(realpathSync(binary))];
+    const { stdout } = spawnSync('/usr/sbin/lsof', ['-n', '-P', '+c0', '-Fpc', '--', marker], { encoding: 'utf8' });
+    return Array.from(stdout.matchAll(/^p(\d+)\nc(.*)$/gm))
+        .filter(([, , name = '']) => names.includes(name))
+        .map(([, pid]) => Number(pid));
 }
 
 function terminate(pid: number): void {
@@ -80,15 +85,19 @@ function terminate(pid: number): void {
     }
 }
 
-async function trace(options: string[], runFolder: string, script: string, args: string[]): Promise<number> {
+async function trace(options: string[], binary: string, runFolder: string, script: string, args: string[]): Promise<number> {
+    const marker = join(realpathSync(runFolder), 'alive');
+    const inherited = openSync(marker, 'w');
     const stayAlive = (): void => undefined;
     for (const signal of ['SIGINT', 'SIGQUIT', 'SIGHUP'] as const) process.on(signal, stayAlive);
-    process.on('SIGTERM', () => {
-        processesOf(runFolder).forEach(terminate);
-    });
     const php = spawn('php', [...options, '-d', `turbofire.output_dir=${runFolder}`, '-f', script, '--', ...args], {
-        stdio: 'inherit',
+        stdio: ['inherit', 'inherit', 'inherit', inherited],
         env: { ...process.env, TURBOFIRE_TRACE: '1' },
+    });
+    closeSync(inherited);
+    process.on('SIGTERM', () => {
+        const running = php.exitCode === null && php.signalCode === null ? [php.pid ?? 0] : [];
+        new Set([...running, ...holders(marker, binary)]).forEach(terminate);
     });
     const code = await new Promise<number>((done, failed) => {
         php.on('error', failed);
@@ -96,7 +105,7 @@ async function trace(options: string[], runFolder: string, script: string, args:
             done(signal ? 128 + constants.signals[signal] : (status ?? 1));
         });
     });
-    while (processesOf(runFolder).length > 0) await setTimeout(100);
+    while (holders(marker, binary).length > 0) await setTimeout(100);
     return code;
 }
 
@@ -119,9 +128,9 @@ function quoted(path: string): string {
 
 export async function run(script: string, args: string[]): Promise<number> {
     try {
-        const { options, folder } = prepare(script);
+        const { options, folder, binary } = prepare(script);
         const runFolder = privateFolder(folder);
-        const code = await trace(options, runFolder, script, args);
+        const code = await trace(options, binary, runFolder, script, args);
         const profiles = collect(runFolder, folder);
         if (profiles.length === 0) say(`no profile was written in ${folder} (script killed, or folder full or not writable)`);
         for (const profile of profiles) {

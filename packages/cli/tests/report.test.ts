@@ -189,10 +189,12 @@ describe('usage', () => {
         [['report', 'a', '--limit', '0']],
         [['report', 'a', '--limit', '1.5']],
         [['report', 'a', '--limit=-1']],
+        [['report', 'a', '--limit', '-1']],
         [['report', 'a', '--limit']],
     ])('refuses %j with the usage', (args) => {
         const { stdout, stderr, status } = turbofire(args);
         expect([status, stdout]).toEqual([2, '']);
         expect(stderr).toMatch(/^turbofire: .+\n\nUsage:/);
+        expect(stderr).not.toContain('\\n');
     });
 });
