@@ -1,4 +1,4 @@
-import type { Figures, Profile, ProfileFunction } from './read.ts';
+import type { Estimate, Figures, Profile, ProfileFunction, SampleProfile, TraceProfile } from './read.ts';
 
 export interface Call {
     caller: number | null;
@@ -21,6 +21,25 @@ export interface Analysis {
     functions: FunctionRow[];
 }
 
+export interface SampleCall {
+    caller: number | null;
+    callee: number;
+    inclusive: Estimate;
+}
+
+export interface SampleFunctionRow extends ProfileFunction {
+    calls: number | null;
+    self: Estimate;
+    inclusive: Estimate;
+    callers: SampleCall[];
+    callees: SampleCall[];
+}
+
+export interface SampleAnalysis {
+    nodes: Estimate[];
+    functions: SampleFunctionRow[];
+}
+
 function at<T>(list: ArrayLike<T>, index: number): T {
     return list[index] as T;
 }
@@ -31,42 +50,89 @@ function bump(counters: Int32Array, index: number, by: number): number {
     return before;
 }
 
-function zero(): Figures {
-    return { time: 0, memory: 0, peak: 0 };
+interface Link {
+    parent: number;
+    function: number;
 }
 
-function add(total: Figures, figures: Figures): void {
-    total.time += figures.time;
-    total.memory += figures.memory;
-    total.peak += figures.peak;
+interface Edge<F> {
+    caller: number | null;
+    callee: number;
+    inclusive: F;
 }
 
-function mergeFunctions({ functions, nodes }: Profile): { rows: FunctionRow[]; rowOfNode: Int32Array } {
-    const rows: FunctionRow[] = [];
+interface Row<F, C> extends ProfileFunction {
+    self: F;
+    inclusive: F;
+    callers: C[];
+    callees: C[];
+}
+
+interface Sums<F> {
+    zero: () => F;
+    add: (total: F, figures: F) => void;
+}
+
+const measured: Sums<Figures> = {
+    zero: () => ({ time: 0, memory: 0, peak: 0 }),
+    add(total, figures) {
+        total.time += figures.time;
+        total.memory += figures.memory;
+        total.peak += figures.peak;
+    },
+};
+
+const estimated: Sums<Estimate> = {
+    zero: () => ({ estimatedTime: 0, estimatedMemory: 0 }),
+    add(total, figures) {
+        total.estimatedTime += figures.estimatedTime;
+        total.estimatedMemory += figures.estimatedMemory;
+    },
+};
+
+function mergeFunctions<E extends ProfileFunction, R extends ProfileFunction>(
+    functions: E[],
+    nodes: Link[],
+    create: (entry: E) => R,
+): { rows: R[]; rowOfNode: Int32Array; rowOf: (entry: number) => number } {
+    const rows: R[] = [];
     const rowOfKey = new Map<string, number>();
     const rowOfEntry = new Int32Array(functions.length).fill(-1);
-    const rowOfNode = new Int32Array(nodes.length);
-    nodes.forEach((node, index) => {
-        let row = at(rowOfEntry, node.function);
+    const rowOf = (entry: number): number => {
+        let row = at(rowOfEntry, entry);
         if (row === -1) {
-            const { name, file, line } = at(functions, node.function);
-            const key = JSON.stringify([name, file, line]);
+            const found = at(functions, entry);
+            const key = JSON.stringify([found.name, found.file, found.line]);
             row = rowOfKey.get(key) ?? rows.length;
             if (row === rows.length) {
                 rowOfKey.set(key, row);
-                rows.push({ name, file, line, calls: 0, self: zero(), inclusive: zero(), timePerCall: 0, callers: [], callees: [] });
+                rows.push(create(found));
             }
-            rowOfEntry[node.function] = row;
+            rowOfEntry[entry] = row;
         }
-        rowOfNode[index] = row;
+        return row;
+    };
+    const rowOfNode = new Int32Array(nodes.length);
+    nodes.forEach((node, index) => {
+        rowOfNode[index] = rowOf(node.function);
     });
-    return { rows, rowOfNode };
+    return { rows, rowOfNode, rowOf };
 }
 
-export function analyze(profile: Profile): Analysis {
-    const { nodes } = profile;
-    const { rows, rowOfNode } = mergeFunctions(profile);
-    const inclusive = nodes.map(({ time, memory, peak }) => ({ time, memory, peak }));
+function walk<F, C extends Edge<F>>(
+    nodes: Link[],
+    rows: Row<F, C>[],
+    rowOfNode: Int32Array,
+    { zero, add }: Sums<F>,
+    figures: (index: number) => F,
+    createCall: (caller: number | null, callee: number) => C,
+    visit: (index: number, row: Row<F, C>, call: C) => void,
+): F[] {
+    const inclusive = nodes.map((_, index) => {
+        const own = zero();
+        add(own, figures(index));
+        return own;
+    });
     const firstChild = new Int32Array(nodes.length).fill(-1);
     const nextSibling = new Int32Array(nodes.length);
     let firstTop = -1;
@@ -82,32 +148,31 @@ export function analyze(profile: Profile): Analysis {
         }
     }
 
-    const calls: Call[] = [];
+    const calls: C[] = [];
     const callOfPair = new Map<number, number>();
     const callOfNode = new Int32Array(nodes.length);
     const openFunctions = new Int32Array(rows.length);
     const openCalls = new Int32Array(nodes.length);
 
     const enter = (index: number): void => {
-        const node = at(nodes, index);
+        const { parent } = at(nodes, index);
         const callee = at(rowOfNode, index);
-        const caller = node.parent === -1 ? null : at(rowOfNode, node.parent);
+        const caller = parent === -1 ? null : at(rowOfNode, parent);
         const row = at(rows, callee);
         const pair = (caller === null ? 0 : caller + 1) * rows.length + callee;
         let id = callOfPair.get(pair);
         if (id === undefined) {
             id = calls.length;
             callOfPair.set(pair, id);
-            const created = { caller, callee, calls: 0, inclusive: zero() };
+            const created = createCall(caller, callee);
             calls.push(created);
             row.callers.push(created);
             if (caller !== null) at(rows, caller).callees.push(created);
         }
         const call = at(calls, id);
         callOfNode[index] = id;
-        row.calls += node.calls;
-        call.calls += node.calls;
-        add(row.self, node);
+        visit(index, row, call);
+        add(row.self, figures(index));
         if (bump(openFunctions, callee, 1) === 0) add(row.inclusive, at(inclusive, index));
         if (bump(openCalls, id, 1) === 0) add(call.inclusive, at(inclusive, index));
     };
@@ -134,6 +199,55 @@ export function analyze(profile: Profile): Analysis {
         }
     }
 
+    return inclusive;
+}
+
+function analyzeTrace({ functions, nodes }: TraceProfile): Analysis {
+    const { rows, rowOfNode } = mergeFunctions(functions, nodes, ({ name, file, line }): FunctionRow => {
+        const figures = { self: measured.zero(), inclusive: measured.zero(), callers: [], callees: [] };
+        return { name, file, line, calls: 0, timePerCall: 0, ...figures };
+    });
+    const inclusive = walk<Figures, Call>(
+        nodes,
+        rows,
+        rowOfNode,
+        measured,
+        (index) => at(nodes, index),
+        (caller, callee) => ({ caller, callee, calls: 0, inclusive: measured.zero() }),
+        (index, row, call) => {
+            const { calls } = at(nodes, index);
+            (row as FunctionRow).calls += calls;
+            call.calls += calls;
+        },
+    );
     for (const row of rows) row.timePerCall = row.inclusive.time / row.calls;
     return { nodes: inclusive, functions: rows };
+}
+
+function analyzeSample({ functions, nodes }: SampleProfile): SampleAnalysis {
+    const { rows, rowOfNode, rowOf } = mergeFunctions(functions, nodes, ({ name, file, line }): SampleFunctionRow => {
+        const figures = { self: estimated.zero(), inclusive: estimated.zero(), callers: [], callees: [] };
+        return { name, file, line, calls: 0, ...figures };
+    });
+    functions.forEach(({ calls }, entry) => {
+        const row = at(rows, rowOf(entry));
+        row.calls = row.calls === null || calls === null ? null : row.calls + calls;
+    });
+    const inclusive = walk<Estimate, SampleCall>(
+        nodes,
+        rows,
+        rowOfNode,
+        estimated,
+        (index) => at(nodes, index),
+        (caller, callee) => ({ caller, callee, inclusive: estimated.zero() }),
+        () => undefined,
+    );
+    return { nodes: inclusive, functions: rows };
+}
+
+export function analyze(profile: TraceProfile): Analysis;
+export function analyze(profile: SampleProfile): SampleAnalysis;
+export function analyze(profile: Profile): Analysis | SampleAnalysis;
+export function analyze(profile: Profile): Analysis | SampleAnalysis {
+    return profile.mode === 'trace' ? analyzeTrace(profile) : analyzeSample(profile);
 }

@@ -27,6 +27,7 @@ prove:
 
 bench: extension
 	php bench/overhead.php 11
+	node bench/node.js 11
 
 worker:
 	$(SANDBOX) $(WORKER_IMAGE) /verify/worker.sh
