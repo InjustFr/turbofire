@@ -1,5 +1,6 @@
-#!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
+#!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning --max-old-space-size=8192 --max-semi-space-size=128
 import { parseArgs } from 'node:util';
+import { reportComparison } from './compare.ts';
 import { report } from './report.ts';
 import { run } from './run.ts';
 import { visible } from './text.ts';
@@ -8,6 +9,8 @@ const USAGE = `Usage:
   turbofire run <script.php> [args]   trace a PHP script; every argument after it goes to the script
   turbofire report <profile> [options]
                                       print a summary of a profile
+  turbofire report --compare <before> <after> [options]
+                                      print what changed between two profiles
       --json                          print it as JSON
       --limit <n>                     lines in each ranking (default 10)
   turbofire --help
@@ -32,14 +35,18 @@ function runCommand(args: string[]): Promise<number> | number {
 function reportCommand(args: string[]): number {
     const { values, positionals } = parse(args);
     if (values.help === true) return help();
-    const [path, extra] = positionals;
+    const comparing = values.compare === true;
+    const [path, second] = positionals;
+    if (comparing && positionals.length !== 2) throw new UsageError('--compare needs two profiles: before and after');
     if (path === undefined) throw new UsageError('report needs a profile');
+    const extra = positionals[comparing ? 2 : 1];
     if (extra !== undefined) throw new UsageError(`unexpected argument ${extra}`);
     const limit = values.limit ?? '10';
     if (!/^\d+$/.test(limit) || !Number.isSafeInteger(Number(limit)) || Number(limit) < 1) {
         throw new UsageError('--limit needs a whole number of at least 1');
     }
-    return report(path, Number(limit), values.json === true);
+    const json = values.json === true;
+    return comparing ? reportComparison(path, second as string, Number(limit), json) : report(path, Number(limit), json);
 }
 
 function parse(args: string[]) {
@@ -47,7 +54,12 @@ function parse(args: string[]) {
         return parseArgs({
             args,
             allowPositionals: true,
-            options: { json: { type: 'boolean' }, limit: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+            options: {
+                compare: { type: 'boolean' },
+                json: { type: 'boolean' },
+                limit: { type: 'string' },
+                help: { type: 'boolean', short: 'h' },
+            },
         });
     } catch (error) {
         throw new UsageError((error as Error).message.replaceAll('\n', ' '));

@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
-import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type TraceProfile } from '@turbofire/profile';
+import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type Profile, type TraceProfile } from '@turbofire/profile';
 import { code, markdown } from './markdown.ts';
 import { shorten, visible } from './text.ts';
 
@@ -31,7 +31,7 @@ const RANKINGS = {
 export type Ranking = keyof typeof RANKINGS;
 export type Facts = ReturnType<typeof facts>;
 
-function order<T extends string | number>(a: T, b: T): number {
+export function order<T extends string | number>(a: T, b: T): number {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
@@ -60,8 +60,17 @@ function lineOf(functions: FunctionRow[], index: number): Line {
     };
 }
 
-function inflated(calls: number, time: number): boolean {
+export function inflated(calls: number, time: number): boolean {
     return calls >= MANY_CALLS && time / calls < SHORT_CALL_NS;
+}
+
+export function inflatedWarning(names: string[]): string {
+    return `Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: ${names.map(code).join(', ')}.`;
+}
+
+export function isoDate(createdAt: number): string {
+    const date = new Date(createdAt);
+    return Number.isNaN(date.getTime()) ? 'unknown' : date.toISOString();
 }
 
 export function facts(profile: TraceProfile, limit: number) {
@@ -97,11 +106,8 @@ export function facts(profile: TraceProfile, limit: number) {
         .filter((row) => inflated(row.calls, row.self.time))
         .map((row) => shorten(row.name, 'ends'));
     if (names.length > 0) {
-        warnings.push(
-            `Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: ${names.map(code).join(', ')}.`,
-        );
+        warnings.push(inflatedWarning(names));
     }
-    const date = new Date(profile.createdAt);
     const counts =
         profile.droppedCalls > 0
             ? `${profile.droppedCalls} calls were dropped (limit turbofire.max_nodes), so the call counts are incomplete.`
@@ -112,7 +118,7 @@ export function facts(profile: TraceProfile, limit: number) {
         runtime: shorten(profile.runtime, 'ends'),
         runtimeVersion: shorten(profile.runtimeVersion, 'ends'),
         createdAtUnixMs: profile.createdAt,
-        date: Number.isNaN(date.getTime()) ? 'unknown' : date.toISOString(),
+        date: isoDate(profile.createdAt),
         timeNs: profile.time,
         peakMemoryBytes: profile.peakMemory,
         calls,
@@ -124,26 +130,34 @@ export function facts(profile: TraceProfile, limit: number) {
     };
 }
 
-function load(path: string): TraceProfile {
+export function load(path: string): Profile {
     const stats = statSync(path);
     if (stats.isDirectory()) throw new ProfileError('it is a folder');
     if (!stats.isFile()) throw new ProfileError('it is not a file');
     if (stats.size > LARGEST_FILE) throw new ProfileError('the file is too large to load (over 128 MB)');
-    const profile = readProfile(readFileSync(path, 'utf8'));
+    return readProfile(readFileSync(path, 'utf8'));
+}
+
+function loadTrace(path: string): TraceProfile {
+    const profile = load(path);
     if (profile.mode !== 'trace') throw new ProfileError('mode: sampled Node profiles cannot be reported yet');
     return profile;
 }
 
 const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
 
+export function unreadable(path: string, error: unknown): number {
+    const { code, message } = error as NodeJS.ErrnoException;
+    process.stderr.write(`turbofire: cannot read ${visible(path)}: ${visible(REASONS[code ?? ''] ?? code ?? message)}\n`);
+    return 1;
+}
+
 export function report(path: string, limit: number, json: boolean): number {
     try {
-        const summary = facts(load(path), limit);
+        const summary = facts(loadTrace(path), limit);
         process.stdout.write(json ? `${JSON.stringify(summary)}\n` : markdown(summary));
         return 0;
     } catch (error) {
-        const { code, message } = error as NodeJS.ErrnoException;
-        process.stderr.write(`turbofire: cannot read ${visible(path)}: ${visible(REASONS[code ?? ''] ?? code ?? message)}\n`);
-        return 1;
+        return unreadable(path, error);
     }
 }
