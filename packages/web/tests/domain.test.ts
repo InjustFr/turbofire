@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { flame } from '../src/domain/flame.ts';
+import { flame, merge, unfold } from '../src/domain/flame.ts';
+import { around, callGraph } from '../src/domain/graph.ts';
 import { entryName, keepEnd, scale } from '../src/domain/format.ts';
 import type { Difference, Fn, Link, Status } from '../src/domain/model.ts';
 import { hottest, sentence } from '../src/domain/sentence.ts';
@@ -9,10 +10,10 @@ import { order, page } from '../src/domain/table.ts';
 
 function fn(name: string, figures: Partial<Fn> = {}): Fn {
     const base = { name, file: null, line: 0, calls: 1, timePerCall: 1, selfTime: 0, totalTime: 0 };
-    return { ...base, selfMemory: 0, peak: 0, callers: [], callees: [], ...figures };
+    return { ...base, selfMemory: 0, peak: 0, memory: 0, totalMemory: 0, callers: [], callees: [], ...figures };
 }
 
-const by = (other: number | null, calls: number | null = 1, time = 1): Link => ({ other, calls, time });
+const by = (other: number | null, calls: number | null = 1, time = 1, memory = 0): Link => ({ other, calls, time, memory });
 
 describe('the sentence', () => {
     const say = (figures: Partial<Fn>, total: number, main?: Link, outside = 0) =>
@@ -51,7 +52,23 @@ const tree = (nodes: [number, number, number][]) => ({
     parents: Int32Array.from(nodes, ([parent]) => parent),
     rows: Int32Array.from(nodes, ([, row]) => row),
     times: Float64Array.from(nodes, ([, , time]) => time),
+    memory: Float64Array.from(nodes, ([, , time]) => time),
+    calls: new Float64Array(nodes.length).fill(1),
 });
+
+const draw = (nodes: ReturnType<typeof tree>, total: number, least: number, from = -1) => {
+    const paths = merge(nodes);
+    return flame(paths, { values: paths.time, total, least, from });
+};
+
+function program(calls: [number | null, number, number][], totals: number[]): Fn[] {
+    const functions = totals.map((total, id) => fn(`f${id}`, { totalTime: total, selfTime: total }));
+    for (const [caller, callee, time] of calls) {
+        functions[callee]?.callers.push(by(caller, 2, time));
+        if (caller !== null) functions[caller]?.callees.push(by(callee, 2, time));
+    }
+    return functions;
+}
 
 describe('the call stack', () => {
     it('takes the heaviest path under the main caller, and says when there are several', () => {
@@ -75,50 +92,153 @@ describe('the call stack', () => {
 describe('the flame graph', () => {
     it('merges the same call path, keeps call order and leaves time outside empty', () => {
         const nodes = tree([[-1, 0, 80], [0, 2, 10], [0, 1, 30], [0, 2, 20], [-1, 3, 10], [3, 4, 20]]);
-        const { blocks, levels, hotLevel, tooNarrow } = flame(nodes, 100, 0.005, 2);
-        expect(blocks.map(({ level, id, start, width }) => [level, id, start, width])).toEqual([
-            [0, 0, 0, 0.8],
-            [0, 3, 0.8, 0.1],
-            [1, 2, 0, 0.3],
-            [1, 1, 0.3, 0.3],
-            [2, 4, 0, 0.2],
+        const { blocks, levels, tooNarrow } = draw(nodes, 100, 0.005);
+        expect(blocks.map(({ level, id, start, width, calls }) => [level, id, start, width, calls])).toEqual([
+            [0, 0, 0, 0.8, 1],
+            [0, 3, 0.8, 0.1, 1],
+            [1, 2, 0, 0.3, 2],
+            [1, 1, 0.3, 0.3, 1],
+            [2, 4, 0, 0.2, 1],
         ]);
-        expect([levels, hotLevel, tooNarrow]).toEqual([3, 2, 0]);
+        expect([levels, tooNarrow]).toEqual([3, 0]);
+    });
+
+    it('zooms on a block, to its own scale', () => {
+        const nodes = tree([[-1, 0, 1000], [0, 1, 4], [1, 2, 2], [0, 3, 900]]);
+        expect(draw(nodes, 1000, 0.01).blocks.map((block) => block.id)).toEqual([0, 3]);
+        expect(draw(nodes, 1000, 0.01, 1).blocks.map(({ level, id, width }) => [level, id, width])).toEqual([[0, 1, 1], [1, 2, 0.5]]);
     });
 
     it('groups narrow siblings and counts those too narrow to draw', () => {
         const nodes = tree([[-1, 0, 1000], ...Array.from({ length: 4 }, (_, index): [number, number, number] => [0, index + 1, 3]), [0, 5, 500], [5, 6, 1]]);
-        const { blocks, tooNarrow } = flame(nodes, 1000, 0.01, null);
+        const { blocks, tooNarrow } = draw(nodes, 1000, 0.01);
         expect(blocks.map(({ id, grouped, level }) => [level, id, grouped])).toEqual([[0, 0, 0], [1, 5, 0], [1, null, 4]]);
         expect(tooNarrow).toBe(5);
-        expect(flame(nodes, 1000, 0.02, null).blocks).toHaveLength(2);
+        expect(draw(nodes, 1000, 0.02).blocks).toHaveLength(2);
     });
 
     it('draws at most 200 levels and 5,000 blocks', () => {
         const chain = tree(Array.from({ length: 300 }, (_, index) => [index - 1, index, 100]));
-        expect(flame(chain, 100, 0.005, 299)).toMatchObject({ levels: 300, drawn: 200, capped: true, hotLevel: 300 });
+        expect(draw(chain, 100, 0.005)).toMatchObject({ levels: 300, drawn: 200, capped: 100 });
+        const paths = merge(chain);
+        const { chain: kept } = unfold(paths, paths.time, 100, 0.005, 299);
+        expect(flame(paths, { values: paths.time, total: 100, least: 0.005, keep: kept }).blocks).toHaveLength(300);
         const wide = tree(Array.from({ length: 6000 }, (_, index) => [index < 100 ? index - 1 : (index % 100) + Math.max(0, index - 200), index, 1]));
-        expect(flame(wide, 1, 0, null).blocks.length).toBeLessThanOrEqual(5000);
+        expect(draw(wide, 1, 0).blocks.length).toBeLessThanOrEqual(5000);
     });
 
-    it('computes a million nodes in under 2 s', () => {
+    const deep = (length: number, extra: [number, number, number][] = []) =>
+        merge(tree([...Array.from({ length }, (_, index): [number, number, number] => [index - 1, index, 100]), ...extra]));
+    const rows = (paths: ReturnType<typeof deep>, folded: [number, number][], level: number) =>
+        level - folded.reduce((saved, [from, to]) => saved + to - from, 0);
+
+    it('folds the levels where a single wide block leads to the slowest function into 12 rows', () => {
+        const paths = deep(30, [[1, 100, 50]]);
+        const { folded, level, spread } = unfold(paths, paths.time, 100, 0.005, 29);
+        expect([level, spread, folded[0]?.[0]]).toEqual([30, null, 3]);
+        expect(rows(paths, folded, 30)).toBe(12);
+    });
+
+    it('folds the middle of the path when branches leave it at every level', () => {
+        const branches = Array.from({ length: 19 }, (_, index): [number, number, number] => [index, 100 + index, 50]);
+        const paths = deep(20, branches);
+        const { folded } = unfold(paths, paths.time, 100, 0.005, 19);
+        expect(folded).toEqual([[5, 13]]);
+        expect(rows(paths, folded, 20)).toBe(12);
+    });
+
+    it('shows a shallow slowest function as it is, and keeps a narrow one with its count of call paths', () => {
+        const paths = merge(tree([[-1, 0, 1000], [0, 1, 1], [-1, 2, 1], [2, 1, 1]]));
+        expect(unfold(paths, paths.time, 1000, 0.5, 0)).toMatchObject({ chain: [], folded: [], level: 1, spread: null });
+        expect(unfold(paths, paths.time, 1000, 0.005, 1)).toMatchObject({ chain: [0, 1], spread: 2 });
+    });
+
+    it('computes a million nodes in under 2 s, then redraws, zooms and folds in under 1 s', () => {
         const size = 1_000_000;
         const shapes = [
             { parents: (index: number) => index - 1, rows: () => 0 },
             { parents: (index: number) => (index === 0 ? -1 : (Math.imul(index, 0x9e3779b1) >>> 0) % index), rows: (index: number) => index % 500 },
             { parents: () => -1, rows: (index: number) => index },
         ];
-        for (const { parents, rows } of shapes) {
+        for (const { parents, rows: row } of shapes) {
             const nodes = {
                 parents: Int32Array.from({ length: size }, (_, index) => parents(index)),
-                rows: Int32Array.from({ length: size }, (_, index) => rows(index)),
+                rows: Int32Array.from({ length: size }, (_, index) => row(index)),
                 times: new Float64Array(size).fill(1),
+                memory: new Float64Array(size).fill(1),
+                calls: new Float64Array(size).fill(1),
             };
-            const started = Date.now();
-            flame(nodes, size, 0.005, 0);
+            let started = Date.now();
+            const paths = merge(nodes);
+            flame(paths, { values: paths.time, total: size, least: 0.005 });
             expect(Date.now() - started).toBeLessThan(2000);
+            started = Date.now();
+            const { chain } = unfold(paths, paths.time, size, 0.005, 0);
+            flame(paths, { values: paths.memory, total: size, least: 0.005, from: paths.count >> 1, keep: chain });
+            expect(Date.now() - started).toBeLessThan(1000);
         }
-    }, 30_000);
+    }, 60_000);
+});
+
+describe('the call graph', () => {
+    const wanted = { measure: 'time' as const, total: 1000, marked: null, path: [], entry: 0, opened: [] };
+    const names = (boxes: { kind: string; name: string; grouped: number }[]) => boxes.map((box) => (box.kind === 'group' ? `+${box.grouped}` : box.name));
+
+    it('puts each function once under its first caller, in call order, and groups the cheap ones', () => {
+        const functions = program(
+            [[null, 0, 1000], [0, 1, 500], [1, 2, 400], [0, 3, 300], [3, 2, 100], [0, 4, 5], [null, 5, 50]],
+            [1000, 500, 500, 300, 5, 50],
+        );
+        const { boxes, lines } = callGraph({ ...wanted, functions });
+        expect(names(boxes)).toEqual(['f0', 'f1', 'f2', 'f3', '+1', 'f5']);
+        expect(boxes.map((box) => [box.level, box.column])).toEqual([[0, 0], [1, 0], [2, 0], [1, 1], [1, 2], [0, 3]]);
+        expect(lines.filter((line) => line.counted).map((line) => [line.from, line.to, line.value, line.under])).toEqual([
+            [0, 1, 500, true],
+            [0, 3, 300, true],
+            [1, 2, 400, true],
+            [3, 2, 100, false],
+        ]);
+    });
+
+    it('draws the path to the marked function however cheap, and opens a group 20 at a time', () => {
+        const calls: [number | null, number, number][] = [[null, 0, 1000], [0, 1, 2], [1, 2, 2]];
+        for (let id = 3; id < 33; id++) calls.push([0, id, id / 10]);
+        const functions = program(calls, [1000, 2, 2, ...Array.from({ length: 30 }, (_, index) => (index + 3) / 10)]);
+        const shown = callGraph({ ...wanted, functions, marked: 2, path: [0, 1, 2] });
+        expect(names(shown.boxes)).toEqual(['f0', 'f1', 'f2', '+30']);
+        expect(shown.boxes.map((box) => box.onPath)).toEqual([true, true, true, false]);
+        expect(shown.lines.filter((line) => line.marked)).toHaveLength(2);
+        const opened = callGraph({ ...wanted, functions, opened: ['0'] });
+        expect([opened.boxes.length, opened.boxes.at(-1)?.grouped]).toEqual([23, 11]);
+        expect(callGraph({ ...wanted, functions, opened: ['0', '0'] }).boxes).toHaveLength(33);
+    });
+
+    it('draws a loop once, counts calls to itself, and bounds functions and lines', () => {
+        const loop = program([[null, 0, 1000], [0, 1, 900], [1, 1, 800], [1, 0, 700]], [1000, 900]);
+        const { boxes } = callGraph({ ...wanted, functions: loop });
+        expect(boxes.map((box) => [box.name, box.selfCalls])).toEqual([['f0', undefined], ['f1', 2]]);
+        const dense: [number | null, number, number][] = [[null, 0, 1000]];
+        for (let from = 0; from < 40; from++) for (let to = from + 1; to < 40; to++) dense.push([from, to, 20]);
+        const shown = callGraph({ ...wanted, functions: program(dense, new Array<number>(40).fill(900)) });
+        expect(shown.lines.filter((line) => line.counted)).toHaveLength(150);
+        expect(shown.leftOut).toBe(780 - 150);
+        const many = program([[null, 0, 1000], ...Array.from({ length: 400 }, (_, index): [number, number, number] => [0, index + 1, 20])], new Array<number>(401).fill(900));
+        const full = callGraph({ ...wanted, functions: many, opened: new Array<string>(30).fill('0') });
+        expect([full.full, full.boxes.filter((box) => box.kind === 'function').length]).toEqual([true, 300]);
+    });
+
+    it('shows the callers above a chosen function and its callees below', () => {
+        const functions = program([[null, 0, 1000], [0, 1, 500], [null, 1, 100], [1, 2, 400], [1, 3, 1]], [1000, 600, 400, 1]);
+        const { boxes, lines } = around({ ...wanted, functions }, 1);
+        expect(boxes.map((box) => [box.kind, box.level, box.id])).toEqual([
+            ['function', 1, 1],
+            ['function', 0, 0],
+            ['top', 0, null],
+            ['function', 2, 2],
+            ['group', 2, null],
+        ]);
+        expect(lines.map((line) => [line.from, line.to, line.value])).toEqual([[1, 0, 500], [2, 0, 100], [0, 3, 400], [0, 4, 1]]);
+    });
 });
 
 describe('the verdict of a comparison', () => {

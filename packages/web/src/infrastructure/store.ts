@@ -25,9 +25,9 @@ import type {
     Difference,
     DifferenceKey,
     Direction,
-    Flame,
     Fn,
     Link,
+    NamedFlame,
     Only,
     Overview,
     Page,
@@ -36,7 +36,7 @@ import type {
     Summary,
 } from '../domain/model.ts';
 import type { LinkOrder } from './protocol.ts';
-import { flame } from '../domain/flame.ts';
+import { flame, merge, unfold, type Paths } from '../domain/flame.ts';
 import { entryName } from '../domain/format.ts';
 import { hottest, named, sentence } from '../domain/sentence.ts';
 import { lift, path, type Tree } from '../domain/stack.ts';
@@ -50,17 +50,20 @@ export interface Loaded {
     mains: (Link | undefined)[];
     collector: number | null;
     slowest: number | null;
+    hungriest: number | null;
+    entry: number | null;
     orders: Map<string, Int32Array>;
-    flames: Map<number, Flame>;
+    flames: Map<number, NamedFlame>;
+    paths?: Paths;
 }
 
 function linkOf(call: Call | SampleCall, other: number | null): Link {
     return 'calls' in call
-        ? { other, calls: call.calls, time: call.inclusive.time }
-        : { other, calls: null, time: call.inclusive.estimatedTime };
+        ? { other, calls: call.calls, time: call.inclusive.time, memory: call.inclusive.peak }
+        : { other, calls: null, time: call.inclusive.estimatedTime, memory: call.inclusive.estimatedMemory };
 }
 
-function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { functions: Fn[]; mains: (Link | undefined)[]; times: Float64Array } {
+function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { functions: Fn[]; mains: (Link | undefined)[]; times: Float64Array; memory: Float64Array } {
     const mains: (Link | undefined)[] = [];
     const functions = analysis.functions.map((row, id): Fn => {
         const main = mainCaller<Call | SampleCall>(row.callers, id);
@@ -77,20 +80,23 @@ function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { f
             totalTime: 'time' in total ? total.time : total.estimatedTime,
             selfMemory: 'memory' in self ? self.memory : self.estimatedMemory,
             peak: sampled || !('peak' in self) ? null : self.peak,
+            memory: 'peak' in self ? self.peak : self.estimatedMemory,
+            totalMemory: 'peak' in total ? total.peak : total.estimatedMemory,
             callers: row.callers.map((call) => linkOf(call, call.caller)),
             callees: row.callees.map((call) => linkOf(call, call.callee)),
         };
     });
     const nodes: (Figures | Estimate)[] = analysis.nodes;
     const times = Float64Array.from(nodes, (node) => ('time' in node ? node.time : node.estimatedTime));
-    return { functions, mains, times };
+    const memory = Float64Array.from(nodes, (node) => ('peak' in node ? node.peak : node.estimatedMemory));
+    return { functions, mains, times, memory };
 }
 
 export function load(text: string): Loaded {
     const profile: Profile = readProfile(text);
     const sampled = profile.mode === 'sample';
     const analysis = analyze(profile);
-    const { functions, mains, times } = functionsOf(analysis, sampled);
+    const { functions, mains, times, memory } = functionsOf(analysis, sampled);
     const links: { parent: number }[] = profile.nodes;
     const parents = Int32Array.from(links, (node) => node.parent);
     const calls = functions.some((fn) => fn.calls === null) ? null : functions.reduce((total, fn) => total + (fn.calls ?? 0), 0);
@@ -100,6 +106,7 @@ export function load(text: string): Loaded {
         runtimeVersion: visible(profile.runtimeVersion),
         createdAt: profile.createdAt,
         functionCount: functions.length,
+        memory: functions.reduce((total, fn) => total + fn.memory, profile.mode === 'trace' ? profile.outside.peak : profile.outside.estimatedMemory),
         calls,
     };
     const summary: Summary =
@@ -127,7 +134,8 @@ export function load(text: string): Loaded {
                   inflatedTotal: false,
               };
     const rows = nodeRows(profile);
-    const tree = { parents, rows, times };
+    const made = profile.mode === 'trace' ? Float64Array.from(profile.nodes, (node) => node.calls) : null;
+    const tree = { parents, rows, times, memory, calls: made };
     const entry = functions.findIndex((fn, id) => (sampled || id === rows[0]) && entryName(fn.name, fn.file, summary.label) !== fn.name);
     const script = functions[entry];
     if (script) {
@@ -136,6 +144,7 @@ export function load(text: string): Loaded {
     }
     const found = analysis.functions.findIndex(isGarbageCollection);
     const collector = found === -1 ? null : found;
+    const hungriest = hottest(functions, collector, 'memory');
     return {
         summary,
         functions,
@@ -143,14 +152,16 @@ export function load(text: string): Loaded {
         mains,
         collector,
         slowest: hottest(functions, collector),
+        hungriest: hungriest !== null && (functions[hungriest] as Fn).memory > 0 ? hungriest : null,
+        entry: script ? entry : null,
         orders: new Map(),
         flames: new Map(),
     };
 }
 
-function rowOf({ functions, mains }: Loaded, id: number): Row {
+function rowOf({ functions }: Loaded, id: number): Row {
     const fn = functions[id] as Fn;
-    const main = mains[id];
+    const first = fn.callers[0];
     return {
         ...named(functions, id),
         calls: fn.calls,
@@ -158,18 +169,18 @@ function rowOf({ functions, mains }: Loaded, id: number): Row {
         selfTime: fn.selfTime,
         totalTime: fn.totalTime,
         memory: fn.peak ?? fn.selfMemory,
-        mainCaller: main === undefined ? undefined : main.other === null ? null : named(functions, main.other),
-        mainCallerCalls: main?.calls ?? null,
+        caller: first === undefined ? undefined : first.other === null ? null : named(functions, first.other),
+        otherCallers: fn.callers.slice(1).filter((link) => link.other !== id).length,
     };
 }
 
 export function table(loaded: Loaded, key: SortKey, direction: Direction, search: string, wanted: number, size = PAGE_SIZE): Page<Row> {
-    const { functions, mains, orders } = loaded;
+    const { functions, orders } = loaded;
     const cached = `${key} ${direction}`;
     let ids = orders.get(cached);
     if (!ids) {
         const caller = (id: number): string | null => {
-            const other = mains[id]?.other;
+            const other = (functions[id] as Fn).callers[0]?.other;
             return other === null || other === undefined ? null : (functions[other] as Fn).name;
         };
         ids = order(functions.length, sortKey(functions, key, caller), key === 'call' ? 'asc' : direction);
@@ -183,33 +194,48 @@ export function table(loaded: Loaded, key: SortKey, direction: Direction, search
     return { ...found, rows: found.rows.map((id) => rowOf(loaded, id)) };
 }
 
-function flameOf(loaded: Loaded, least: number): Overview['flame'] {
-    const { summary, functions, tree, flames, slowest } = loaded;
+export function pathsOf(loaded: Loaded): Paths {
+    loaded.paths ??= merge(loaded.tree);
+    return loaded.paths;
+}
+
+export function namesOf(functions: Fn[], ids: (number | null)[]): Record<number, string> {
+    const names: Record<number, string> = {};
+    for (const id of ids) if (id !== null) names[id] = (functions[id] as Fn).name;
+    return names;
+}
+
+function flameOf(loaded: Loaded, least: number): NamedFlame | null {
+    const { summary, functions, flames, slowest } = loaded;
     if (summary.time === 0 || functions.length === 0) return null;
     let drawn = flames.get(least);
     if (!drawn) {
-        drawn = flame(tree, summary.time, least, slowest);
+        const paths = pathsOf(loaded);
+        const { chain, folded, level, spread } = unfold(paths, paths.time, summary.time, least, slowest);
+        const blocks = flame(paths, { values: paths.time, total: summary.time, least, keep: chain });
+        for (const block of blocks.blocks) if (chain.includes(block.path)) block.kept = true;
+        const names = namesOf(functions, [...blocks.blocks.map((block) => block.id), slowest]);
+        drawn = { ...blocks, names, marked: slowest, hotLevel: level, folded, spread };
         flames.set(least, drawn);
     }
-    const names: Record<number, string> = {};
-    for (const { id } of drawn.blocks) if (id !== null) names[id] = (functions[id] as Fn).name;
-    if (slowest !== null) names[slowest] = (functions[slowest] as Fn).name;
-    return { ...drawn, names };
+    return drawn;
+}
+
+export function inflatedNames({ summary, functions }: Loaded): string[] {
+    if (summary.sampled) return [];
+    return functions
+        .filter((fn) => inflated(fn.calls ?? 0, fn.selfTime))
+        .sort((a, b) => (b.calls ?? 0) - (a.calls ?? 0))
+        .slice(0, 10)
+        .map((fn) => fn.name);
 }
 
 export function overview(loaded: Loaded, key: SortKey, direction: Direction, least: number): Overview {
     const { summary, functions, mains, collector } = loaded;
     const facts = sentence(functions, summary.time, summary.outside, (id) => mains[id], collector);
     const rows = table(loaded, key, direction, '', 1, 10);
-    const names = summary.sampled
-        ? []
-        : functions
-              .filter((fn) => inflated(fn.calls ?? 0, fn.selfTime))
-              .sort((a, b) => (b.calls ?? 0) - (a.calls ?? 0))
-              .slice(0, 10)
-              .map((fn) => fn.name);
     const garbage = collector === null || summary.time === 0 ? null : (functions[collector] as Fn).selfTime / summary.time;
-    return { summary, sentence: facts, table: rows, inflated: names, garbage, flame: flameOf(loaded, least) };
+    return { summary, sentence: facts, table: rows, inflated: inflatedNames(loaded), garbage, flame: flameOf(loaded, least) };
 }
 
 export function detail(loaded: Loaded, id: number, callersOrder: LinkOrder, calleesOrder: LinkOrder): Detail | null {

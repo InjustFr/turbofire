@@ -17,8 +17,10 @@ const main = ref<HTMLElement>();
 const open = computed(() => address.profile.value !== '');
 const links = computed(() => {
     const query: Record<string, string> = open.value ? { profile: address.profile.value } : {};
-    const views = open.value ? (['overview', 'functions', 'compare'] as const) : (['compare'] as const);
-    return views.map((name) => ({ name, to: { path: `/${name}`, query } }));
+    const views = open.value ? (['overview', 'functions', 'calls', 'flame', 'compare'] as const) : (['compare'] as const);
+    const measure = address.text('measure');
+    const graph: Record<string, string> = measure ? { ...query, measure } : query;
+    return views.map((name) => ({ name, to: { path: `/${name}`, query: name === 'calls' || name === 'flame' ? graph : query } }));
 });
 
 watch(
@@ -165,7 +167,7 @@ watch(
     }
 
     .side__views {
-        flex-direction: row;
+        flex-flow: row wrap;
     }
 
     .side__view {

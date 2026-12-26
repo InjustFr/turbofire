@@ -15,9 +15,17 @@ function show(): int { $total = 0; for ($line = 0; $line < 400; $line++) { $tota
 show();
 `;
 
-function record(rules: number): string {
-    const path = join(folder, 'orders.php');
-    writeFileSync(path, script(rules));
+const graphed = `<?php
+function cheap(): void {}
+function load(): string { return str_repeat('x', 3000000); }
+function spin(): int { $n = 0; for ($i = 0; $i < 2000000; $i++) { $n += $i; } return $n; }
+function work(): string { cheap(); spin(); return load(); }
+work();
+`;
+
+function record(source: string, name = 'orders.php'): string {
+    const path = join(folder, name);
+    writeFileSync(path, source);
     writeFileSync(join(folder, 'php.ini'), `turbofire.output_dir=${profiles}\n`);
     const { stderr } = spawnSync(bin, ['run', path], { encoding: 'utf8', env: { ...process.env, PHPRC: folder, PHP_INI_SCAN_DIR: '' } });
     const found = /^turbofire: profile: (.+)$/m.exec(stderr)?.[1];
@@ -25,7 +33,7 @@ function record(rules: number): string {
     return found;
 }
 
-function deep(levels: number): string {
+function deep(levels: number, deepest = 1): string {
     const each = Array.from({ length: levels }, (_, level) => level);
     return JSON.stringify({
         format: 'turbofire/1',
@@ -34,12 +42,12 @@ function deep(levels: number): string {
         mode: 'trace',
         createdAt: 1,
         label: 'deep.php',
-        time: levels,
+        time: levels - 1 + deepest,
         peakMemory: 0,
         droppedCalls: 0,
         outside: [0, 0, 0],
         functions: each.map((level) => [`level${level}`, '/deep.php', level + 1]),
-        nodes: each.map((level) => [level - 1, level, 1, 1, 0, 0]),
+        nodes: each.map((level) => [level - 1, level, 1, level === levels - 1 ? deepest : 1, 0, 0]),
     });
 }
 
@@ -47,13 +55,16 @@ let server: ChildProcess;
 let address = '';
 let before = '';
 let after = '';
+let graphs = '';
 let outside: string[] = [];
 let errors: string[] = [];
 
 test.beforeAll(async () => {
     mkdirSync(profiles);
-    before = record(100);
-    after = record(50);
+    before = record(script(100));
+    after = record(script(50));
+    graphs = basename(record(graphed, 'graphs.php'));
+    writeFileSync(join(profiles, 'slow-deep.json'), deep(30, 1000));
     writeFileSync(join(profiles, 'broken.json'), '{"format":"turbofire/1","runtime":"php","mode":"trace",');
     writeFileSync(join(profiles, 'deep.json'), deep(20));
     server = spawn(bin, ['open', before]);
@@ -215,6 +226,101 @@ test('folding a deep graph with the keyboard keeps a way back into it', async ({
     await expect(block(page, 'level15')).toBeFocused();
     await press(page, 'Show 12 levels', 'button');
     await expect(block(page, 'level0')).toHaveAttribute('tabindex', '0');
+});
+
+const view = (page: Page, path: string, profile: string) => page.goto(`${address.split('#')[0] ?? ''}#/${path}?profile=${profile}`);
+const box = (page: Page, name: string) => page.getByRole('region', { name: 'Call graph' }).getByRole('button', { name: new RegExp(`^${name}, `) });
+
+test('the call graph and the flame graph page with the mouse', async ({ page }) => {
+    await view(page, 'overview', graphs);
+    await page.getByRole('link', { name: 'Call graph' }).click();
+    await expect(box(page, 'spin')).toHaveAccessibleName(/Slowest/);
+    await expect(box(page, 'cheap')).toHaveCount(0);
+    await box(page, '1 more function').click();
+    await expect(box(page, 'cheap')).toBeFocused();
+    await box(page, 'work').click();
+    await expect(page.getByRole('heading', { name: 'Calls around work' })).toBeVisible();
+    await expect(box(page, 'graphs.php')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to the whole graph' }).click();
+    await expect(box(page, 'spin')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Flame graph' }).click();
+    await block(page, 'work').click();
+    await expect(page.getByRole('heading', { name: 'Zoomed block: work' })).toBeVisible();
+    await page.getByLabel('Search by name or file').fill('cheap');
+    await expect(page.getByRole('status')).toContainText('1 function and 1 call path match');
+    await page.getByRole('button', { name: 'Clear the search' }).click();
+    await page.goBack();
+    await page.getByRole('button', { name: 'Back to the whole graph' }).click();
+    await expect(page.getByRole('heading', { name: /^Zoomed block/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Memory' }).click();
+    await expect(page).toHaveURL(/measure=memory/);
+    await expect(page.getByText(/Dark outline: the function with the most memory, str_repeat/)).toBeVisible();
+    await page.getByRole('link', { name: 'Call graph' }).click();
+    await expect(box(page, 'str_repeat')).toHaveAccessibleName(/Most memory/);
+});
+
+async function tabTo(page: Page, wanted: ReturnType<typeof box>): Promise<void> {
+    await expect(wanted).toBeVisible();
+    for (let step = 0; step < 120 && !(await wanted.evaluate((element) => element === document.activeElement)); step++) {
+        await page.keyboard.press('Tab');
+    }
+    await expect(wanted).toBeFocused();
+}
+
+test('the call graph and the flame graph page with the keyboard only', async ({ page }) => {
+    await view(page, 'overview', graphs);
+    await press(page, 'Call graph', 'link');
+    await tabTo(page, box(page, 'graphs.php'));
+    await page.keyboard.press('ArrowDown');
+    await expect(box(page, 'work')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(box(page, 'load')).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(box(page, '1 more function')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(box(page, 'cheap')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(box(page, 'work')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Calls around work' })).toBeVisible();
+    await expect(box(page, 'work')).toBeFocused();
+    await press(page, 'Back to the whole graph', 'button');
+    await expect(page.getByRole('heading', { name: /^Calls around/ })).toHaveCount(0);
+
+    await press(page, 'Flame graph', 'link');
+    await tabTo(page, block(page, 'graphs.php'));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Zoomed block: work' })).toBeVisible();
+    await expect(block(page, 'work')).toBeFocused();
+    const search = page.getByLabel('Search by name or file');
+    await tabTo(page, search);
+    await page.keyboard.type('spin');
+    await expect(page.getByRole('status')).toContainText('1 function and 1 call path match');
+    await tabTo(page, block(page, 'work'));
+    await page.keyboard.press('Escape');
+    await expect(block(page, 'work')).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Zoomed block: graphs.php' })).toBeVisible();
+    await press(page, 'Memory', 'button');
+    await expect(page).toHaveURL(/measure=memory/);
+});
+
+test('the slowest function of a deep profile is on the overview, across the folded levels', async ({ page }) => {
+    await view(page, 'overview', 'slow-deep.json');
+    await expect(block(page, 'level29')).toBeVisible();
+    await expect(page.getByText('19 levels folded')).toBeVisible();
+    await expect(page.getByText(/first appears at level 30/)).toBeVisible();
+    await block(page, 'level0').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(block(page, 'level20')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(block(page, 'level0')).toBeFocused();
+    await press(page, 'Show all levels', 'button');
+    await expect(block(page, 'level10')).toBeVisible();
+    await press(page, 'Show 12 levels', 'button');
+    await expect(block(page, 'level10')).toHaveCount(0);
 });
 
 test('a broken file says why and leads back to the list', async ({ page }) => {

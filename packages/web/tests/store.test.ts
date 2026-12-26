@@ -2,6 +2,7 @@ import { analyze, nodeRows, readProfile } from '@turbofire/profile';
 import { describe, expect, it } from 'vitest';
 import { NODE_PROFILE } from '../../profile/tests/node-profile.ts';
 import { PHP_PROFILE } from '../../profile/tests/php-profile.ts';
+import { callsPage, flamePage } from '../src/infrastructure/graphs.ts';
 import { detail, load, overview } from '../src/infrastructure/store.ts';
 
 const ORDER = { page: 1, sort: 'call', dir: 'desc' } as const;
@@ -151,4 +152,91 @@ describe('the figures of the page', () => {
             expect(functions[rows[index] ?? -1]?.name).toBe(profile.functions[node.function]?.name);
         });
     });
+});
+
+describe('the call graph and the flame graph page', () => {
+    const measured = (functions: unknown[], nodes: unknown[], outside: [number, number, number] = [0, 0, 0]): string =>
+        JSON.stringify({
+            format: 'turbofire/1',
+            runtime: 'php',
+            runtimeVersion: '8.5.0',
+            mode: 'trace',
+            createdAt: 1,
+            label: 'GET /',
+            time: (nodes as number[][]).reduce((total, node) => total + (node[3] as number), outside[0]),
+            peakMemory: 900,
+            droppedCalls: 0,
+            outside,
+            functions,
+            nodes,
+        });
+    const text = measured(
+        [['include /a.php', '/a.php', 1], ['load', '/a.php', 2], ['work', '/a.php', 3], ['helper', '/a.php', 4]],
+        [[-1, 0, 1, 10, 0, 100], [0, 1, 1, 20, 0, 600], [1, 3, 5, 10, 0, 0], [0, 2, 1, 50, 0, 100], [3, 3, 2, 10, 0, 0]],
+        [0, 0, 200],
+    );
+    const calls: Parameters<typeof callsPage>[1] = { measure: 'time', fn: null, opened: [], sort: 'call', dir: 'desc', page: 1 };
+    const blocks: Parameters<typeof flamePage>[1] = { measure: 'time', zoom: null, find: '', group: null, sort: 'call', dir: 'desc', page: 1, least: 0.005 };
+
+    it('mark the slowest in time, and share the growth of the whole profile in memory', () => {
+        const loaded = load(text);
+        expect(callsPage(loaded, calls)).toMatchObject({ total: 100, marked: 3 });
+        expect(callsPage(loaded, { ...calls, measure: 'memory' })).toMatchObject({ total: 1000, marked: 1 });
+        expect(flamePage(loaded, { ...blocks, measure: 'memory' }).rows.rows[0]).toMatchObject({ total: 800, self: 100, share: 0.8 });
+    });
+
+    it('list every call in call order, or those of the chosen function, sorted by any column', () => {
+        const loaded = load(text);
+        const rows = (wanted: Partial<Parameters<typeof callsPage>[1]>) =>
+            callsPage(loaded, { ...calls, ...wanted })?.rows.rows.map((row) => `${row.caller?.name ?? '-'}>${row.fn.name} ${row.calls}`);
+        expect(rows({})).toEqual(['->a.php 1', 'a.php>load 1', 'load>helper 5', 'a.php>work 1', 'work>helper 2']);
+        expect(rows({ sort: 'calls' })?.[0]).toBe('load>helper 5');
+        expect(rows({ fn: 3 })).toEqual(['a.php>work 1', 'work>helper 2']);
+        expect(callsPage(loaded, { ...calls, fn: 9 })).toBeNull();
+    });
+
+    it('zoom on a call path, find by name in the part shown and list the narrow blocks', () => {
+        const loaded = load(text);
+        const zoomed = flamePage(loaded, { ...blocks, zoom: 1 });
+        expect(zoomed.zoom).toMatchObject({ fn: { name: 'load' }, total: 30, self: 20, calls: 1 });
+        expect(zoomed.callers).toEqual([{ path: 0, name: 'a.php' }]);
+        expect(zoomed.rows.rows.map((row) => [row.fn.name, row.calls])).toEqual([['helper', 5]]);
+        expect(flamePage(loaded, { ...blocks, find: 'help' }).found).toEqual({ functions: 1, paths: 2 });
+        expect(flamePage(loaded, { ...blocks, zoom: 1, find: 'work' }).found).toEqual({ functions: 0, paths: 0 });
+        expect(flamePage(loaded, { ...blocks, zoom: 99 }).zoom).toBeNull();
+        expect(flamePage(loaded, { ...blocks, group: 0, least: 0.5 }).rows.rows.map((row) => row.fn.name)).toEqual(['load']);
+    });
+
+    it('name the first caller of a function and count the others', () => {
+        const rows = overview(load(text), 'call', 'asc', 0.005).table.rows;
+        expect(rows.map((row) => [row.name, row.caller?.name, row.otherCallers])).toEqual([
+            ['a.php', undefined, 0],
+            ['load', 'a.php', 0],
+            ['helper', 'load', 1],
+            ['work', 'a.php', 0],
+        ]);
+    });
+
+    it('draw nothing without a call, or when the measure is 0 everywhere', () => {
+        const flat = load(measured([['f', '/a.php', 1]], [[-1, 0, 1, 100, 0, 0]]));
+        expect(callsPage(flat, { ...calls, measure: 'memory' })).toMatchObject({ drawing: null, marked: null });
+        expect(flamePage(flat, { ...blocks, measure: 'memory' }).flame).toBeNull();
+        expect(callsPage(load(measured([], [])), calls)?.drawing).toBeNull();
+    });
+
+    it('are computed in under 2 s for 1,000,000 functions at the top, then redrawn in under 1 s', () => {
+        const size = 1_000_000;
+        const functions = Array.from({ length: size }, (_, index) => [`f${index}`, null, 0]);
+        const loaded = load(measured(functions, Array.from({ length: size }, (_, index) => [-1, index, 1, 1, 0, 1])));
+        const timed = (most: number, work: () => unknown): void => {
+            const started = Date.now();
+            work();
+            expect(Date.now() - started).toBeLessThan(most);
+        };
+        timed(2000, () => callsPage(loaded, calls));
+        timed(2000, () => flamePage(loaded, blocks));
+        timed(1000, () => callsPage(loaded, { ...calls, opened: ['top'], measure: 'memory' }));
+        timed(1000, () => flamePage(loaded, { ...blocks, find: 'f99', measure: 'memory' }));
+        timed(1000, () => flamePage(loaded, { ...blocks, zoom: 500_000 }));
+    }, 90_000);
 });

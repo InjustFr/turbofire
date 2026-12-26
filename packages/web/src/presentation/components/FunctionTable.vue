@@ -73,8 +73,9 @@ function sort(key: string): void {
                     </small>
                 </template>
                 <template v-else-if="column.key === 'caller'">
-                    <FullName v-if="row.mainCaller" :text="row.mainCaller.name" :most="36" />
-                    <template v-else-if="row.mainCaller === null">{{ t('table.outsideAny') }}</template>
+                    <FullName v-if="row.caller" :text="row.caller.name" :most="36" />
+                    <template v-else-if="row.caller === null">{{ t('table.outsideAny') }}</template>
+                    <template v-if="row.otherCallers > 0">{{ ' ' }}{{ t('table.others', { count: count(row.otherCallers) }, row.otherCallers) }}</template>
                 </template>
                 <template v-else-if="column.key === 'calls'">{{ count(row.calls) }}</template>
                 <template v-else-if="column.key === 'timePerCall'">{{ duration(row.timePerCall) }}</template>

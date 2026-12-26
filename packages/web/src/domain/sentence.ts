@@ -1,18 +1,21 @@
-import type { Fn, Link, Sentence, Named } from './model.ts';
+import type { Fn, Link, Measure, Sentence, Named } from './model.ts';
 
 const STANDS_OUT_SHARE = 0.2;
 const MANY_CALLS = 1000;
 const FAST_CALL_NS = 100_000;
 
-export function hottest(functions: Fn[], skip: number | null): number | null {
+export const selfOf = (fn: Fn, measure: Measure): number => (measure === 'time' ? fn.selfTime : fn.memory);
+export const totalOf = (fn: Fn, measure: Measure): number => (measure === 'time' ? fn.totalTime : fn.totalMemory);
+
+export function hottest(functions: Fn[], skip: number | null, measure: Measure = 'time'): number | null {
     let best: number | null = null;
     let most: Fn | undefined;
     for (let id = 0; id < functions.length; id++) {
         if (id === skip) continue;
         const fn = functions[id] as Fn;
         const difference = most
-            ? fn.selfTime - most.selfTime ||
-              fn.totalTime - most.totalTime ||
+            ? selfOf(fn, measure) - selfOf(most, measure) ||
+              totalOf(fn, measure) - totalOf(most, measure) ||
               (fn.calls ?? 0) - (most.calls ?? 0) ||
               Number(most.name > fn.name) - Number(most.name < fn.name)
             : 1;

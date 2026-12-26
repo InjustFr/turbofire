@@ -6,22 +6,25 @@ export interface Tree {
     parents: Int32Array;
     rows: Int32Array;
     times: Float64Array;
+    memory: Float64Array;
+    calls: Float64Array | null;
 }
 
-export function lift({ parents, rows, times }: Tree, entry: number): void {
-    const removed = new Float64Array(parents.length);
-    for (let node = parents.length - 1; node >= 0; node--) {
-        const whole = times[node] as number;
-        times[node] = whole - (removed[node] as number);
-        const parent = parents[node] as number;
-        if (parent === -1) continue;
-        const lifted = rows[node] === entry;
-        removed[parent] = (removed[parent] as number) + (lifted ? whole : (removed[node] as number));
-        if (lifted) parents[node] = -1;
+export function lift({ parents, rows, times, memory }: Tree, entry: number): void {
+    const lifted = (node: number): boolean => rows[node] === entry;
+    for (const values of [times, memory]) {
+        const removed = new Float64Array(parents.length);
+        for (let node = parents.length - 1; node >= 0; node--) {
+            const whole = values[node] as number;
+            values[node] = whole - (removed[node] as number);
+            const parent = parents[node] as number;
+            if (parent !== -1) removed[parent] = (removed[parent] as number) + (lifted(node) ? whole : (removed[node] as number));
+        }
     }
+    for (let node = 0; node < parents.length; node++) if (lifted(node)) parents[node] = -1;
 }
 
-export function path({ parents, rows, times }: Tree, target: number, caller: number | null | undefined): { ids: number[]; several: boolean } {
+export function path({ parents, rows, times }: Pick<Tree, 'parents' | 'rows' | 'times'>, target: number, caller: number | null | undefined): { ids: number[]; several: boolean } {
     const under = new Uint8Array(parents.length);
     let best = -1;
     let score = -1;
