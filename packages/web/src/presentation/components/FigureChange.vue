@@ -27,6 +27,12 @@ const { signed } = useFormat();
 }
 
 .change--difference {
-    font-weight: 700;
+    font-weight: 600;
+}
+
+@media (width < 48rem) {
+    .change {
+        white-space: normal;
+    }
 }
 </style>

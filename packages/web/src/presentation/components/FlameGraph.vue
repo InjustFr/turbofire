@@ -76,7 +76,6 @@ async function move(event: KeyboardEvent): Promise<void> {
 <template>
     <section class="flame panel" :aria-label="t('flame.title')">
         <h2 class="visually-hidden">{{ t('flame.title') }}</h2>
-        <p class="flame__read">{{ read || t('flame.hint') }}</p>
         <div class="flame__frame">
             <div ref="graph" class="flame__graph" :style="{ height: `${levels * 1.75}rem` }" @keydown="move">
                 <button
@@ -108,25 +107,24 @@ async function move(event: KeyboardEvent): Promise<void> {
                 </button>
             </div>
         </div>
+        <p class="flame__read">{{ read || t('flame.hint') }}</p>
         <p v-if="hotName !== undefined && flame.hotLevel !== null" class="flame__legend">
             <span class="flame__swatch" aria-hidden="true" />
             <i18n-t keypath="flame.slowest" scope="global" tag="span">
-                <template #name><FullName :text="hotName" /></template>
+                <template #name><FullName :text="hotName" :most="48" /></template>
             </i18n-t>
         </p>
         <p class="flame__about">
             <template v-if="flame.levels > FIRST_LEVELS">
-                {{ t('flame.levels', { count: count(flame.levels) }, flame.levels) }}
-                <template v-if="!expanded">{{ t('flame.first', { count: FIRST_LEVELS }) }}</template>
+                <span>{{ t('flame.levels', { count: count(flame.levels) }, flame.levels) }}</span>
+                <span v-if="!expanded">{{ t('flame.first', { count: FIRST_LEVELS }) }}</span>
                 <i18n-t v-if="hotName !== undefined && flame.hotLevel !== null" keypath="flame.appears" scope="global" tag="span">
-                    <template #name><FullName :text="hotName" /></template>
+                    <template #name><FullName :text="hotName" :most="48" /></template>
                     <template #level>{{ count(flame.hotLevel) }}</template>
                 </i18n-t>
             </template>
-            <template v-if="flame.capped">
-                {{ t('flame.capped', { count: count(flame.levels - flame.drawn) }, flame.levels - flame.drawn) }}
-            </template>
-            <template v-if="flame.tooNarrow > 0">{{ t('flame.narrow', { count: count(flame.tooNarrow) }, flame.tooNarrow) }}</template>
+            <span v-if="flame.capped">{{ t('flame.capped', { count: count(flame.levels - flame.drawn) }, flame.levels - flame.drawn) }}</span>
+            <span v-if="flame.tooNarrow > 0">{{ t('flame.narrow', { count: count(flame.tooNarrow) }, flame.tooNarrow) }}</span>
         </p>
         <button v-if="flame.drawn > FIRST_LEVELS" type="button" class="button" :aria-expanded="expanded" @click="expanded = !expanded">
             {{ expanded ? t('flame.fewer', { count: FIRST_LEVELS }) : t('flame.all') }}
@@ -136,8 +134,7 @@ async function move(event: KeyboardEvent): Promise<void> {
 
 <style scoped>
 .flame__read {
-    min-height: 3em;
-    margin: 0 0 var(--space-8);
+    margin-block: var(--space-8);
     overflow-x: auto;
     color: var(--muted);
 }
@@ -232,6 +229,9 @@ async function move(event: KeyboardEvent): Promise<void> {
 }
 
 .flame__about {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-4);
     overflow-x: auto;
     color: var(--muted);
 }

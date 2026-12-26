@@ -17,6 +17,7 @@ const { t } = useI18n();
 const { count, duration, size } = useFormat();
 const address = useAddress();
 const narrow = useNarrow();
+const compact = useNarrow('80rem');
 
 const columns = computed<Column[]>(() => {
     const column = (key: string, text: string, numeric = true): Column => ({
@@ -32,7 +33,7 @@ const columns = computed<Column[]>(() => {
     const self = column('selfTime', t('table.selfTime'));
     const total = column('totalTime', t('table.totalTime'));
     const last = props.memory ? [column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'))] : [];
-    return narrow.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
+    return compact.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
 });
 
 function sort(key: string): void {
@@ -61,18 +62,18 @@ function sort(key: string): void {
             <template #cell="{ row, column }">
                 <template v-if="column.key === 'name'">
                     <span class="function">
-                        <FullName :text="row.name" :to="address.to('/functions', { profile: address.profile.value, fn: row.id })" />
+                        <FullName :text="row.name" :most="narrow ? 18 : undefined" :to="address.to('/functions', { profile: address.profile.value, fn: row.id })" />
                         <span v-if="row.id === hot" class="function__mark">
                             <Flame class="function__icon" aria-hidden="true" />{{ t('table.slowest') }}
                         </span>
                     </span>
                     <small class="location">
-                        <FullName v-if="row.file !== null" :text="`${row.file}:${row.line}`" />
+                        <FullName v-if="row.file !== null" :text="`${row.file}:${row.line}`" :most="narrow ? 20 : 72" />
                         <template v-else>{{ t('table.builtIn') }}</template>
                     </small>
                 </template>
                 <template v-else-if="column.key === 'caller'">
-                    <FullName v-if="row.mainCaller" :text="row.mainCaller.name" />
+                    <FullName v-if="row.mainCaller" :text="row.mainCaller.name" :most="36" />
                     <template v-else-if="row.mainCaller === null">{{ t('table.outsideAny') }}</template>
                 </template>
                 <template v-else-if="column.key === 'calls'">{{ count(row.calls) }}</template>

@@ -35,6 +35,7 @@ const figures = computed(() => {
                 <FullName
                     v-if="slowest"
                     :text="slowest.name"
+                    :most="32"
                     :to="address.to('/functions', { profile: address.profile.value, fn: slowest.id })"
                 />
             </dd>

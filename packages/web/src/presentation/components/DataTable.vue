@@ -81,7 +81,6 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     color: var(--faint);
     font-weight: 500;
     text-align: left;
-    white-space: nowrap;
 }
 
 .table__head--number,
@@ -144,17 +143,13 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 }
 
 @media (width < 48rem) {
-    .table__head {
-        white-space: normal;
-    }
-
     .table__head,
     .table__cell {
         padding-inline: var(--space-4);
     }
 
     .table__cell--name {
-        min-width: 8rem;
+        min-width: 7rem;
     }
 }
 </style>
