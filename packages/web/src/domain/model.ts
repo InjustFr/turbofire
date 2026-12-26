@@ -1,7 +1,10 @@
+export type Measure = 'time' | 'memory';
+
 export interface Link {
     other: number | null;
     calls: number | null;
     time: number;
+    memory: number;
 }
 
 export interface Fn {
@@ -14,6 +17,8 @@ export interface Fn {
     totalTime: number;
     selfMemory: number;
     peak: number | null;
+    memory: number;
+    totalMemory: number;
     callers: Link[];
     callees: Link[];
 }
@@ -31,8 +36,8 @@ export interface Row extends Named {
     selfTime: number;
     totalTime: number;
     memory: number;
-    mainCaller: Named | null | undefined;
-    mainCallerCalls: number | null;
+    caller: Named | null | undefined;
+    otherCallers: number;
 }
 
 export interface Summary {
@@ -46,6 +51,7 @@ export interface Summary {
     idle: number | null;
     outside: number;
     peakMemory: number | null;
+    memory: number;
     calls: number | null;
     droppedCalls: number;
     functionCount: number;
@@ -80,17 +86,29 @@ export interface FlameBlock {
     width: number;
     id: number | null;
     grouped: number;
-    time: number;
+    value: number;
+    calls: number | null;
     parent: number;
+    path: number;
+    under: number;
+    match?: boolean;
+    kept?: boolean;
 }
 
 export interface Flame {
     blocks: FlameBlock[];
     levels: number;
     drawn: number;
-    capped: boolean;
+    capped: number;
     tooNarrow: number;
+}
+
+export interface NamedFlame extends Flame {
+    names: Record<number, string>;
+    marked: number | null;
     hotLevel: number | null;
+    folded: [number, number][];
+    spread: number | null;
 }
 
 export interface Overview {
@@ -99,7 +117,86 @@ export interface Overview {
     table: Page<Row>;
     inflated: string[];
     garbage: number | null;
-    flame: (Flame & { names: Record<number, string> }) | null;
+    flame: NamedFlame | null;
+}
+
+export interface Graphed {
+    summary: Summary;
+    inflated: string[];
+    measure: Measure;
+    total: number;
+}
+
+export type PathSortKey = 'call' | 'name' | 'caller' | 'calls' | 'total' | 'self' | 'share';
+
+export interface PathRow {
+    path: number;
+    fn: Named;
+    caller: Named | null;
+    calls: number | null;
+    total: number;
+    self: number;
+    share: number;
+}
+
+export interface FlamePage extends Graphed {
+    flame: NamedFlame | null;
+    zoom: PathRow | null;
+    callers: { path: number; name: string }[];
+    skipped: number;
+    rows: Page<PathRow>;
+    found: { functions: number; paths: number } | null;
+}
+
+export type CallSortKey = 'call' | 'caller' | 'name' | 'calls' | 'value';
+
+export interface Box {
+    key: string;
+    kind: 'function' | 'group' | 'top';
+    id: number | null;
+    name: string;
+    level: number;
+    column: number;
+    parent: number | null;
+    self: number;
+    total: number;
+    calls: number | null;
+    selfCalls: number | null | undefined;
+    grouped: number;
+    onPath: boolean;
+    marked: boolean;
+}
+
+export interface Line {
+    from: number;
+    to: number;
+    calls: number | null;
+    value: number;
+    marked: boolean;
+    under: boolean;
+    counted: boolean;
+}
+
+export interface CallDrawing {
+    boxes: Box[];
+    lines: Line[];
+    leftOut: number;
+    full: boolean;
+}
+
+export interface CallRow {
+    key: number;
+    caller: Named | null;
+    fn: Named;
+    calls: number | null;
+    value: number;
+}
+
+export interface CallsPage extends Graphed {
+    drawing: CallDrawing | null;
+    marked: number | null;
+    chosen: Named | null;
+    rows: Page<CallRow>;
 }
 
 export interface Related extends Named {

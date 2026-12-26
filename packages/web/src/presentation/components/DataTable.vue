@@ -172,5 +172,10 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     .table__box--name {
         max-width: 40vw;
     }
+
+    .table__box--caller {
+        min-width: 7rem;
+        max-width: 30vw;
+    }
 }
 </style>

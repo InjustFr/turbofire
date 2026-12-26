@@ -2,7 +2,7 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The `run`, `report` and `open` commands (the web interface), comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface draws a flame graph; call graphs and a full page flame graph with zoom and search are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run`, `report` and `open` commands (the web interface), comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface draws a flame graph on the overview, a call graph of who calls whom, and a full page flame graph with zoom and search, both in time or memory.
 
 ## Use it
 

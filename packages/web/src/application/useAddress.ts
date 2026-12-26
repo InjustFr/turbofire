@@ -15,7 +15,7 @@ export function useAddress() {
         return typeof value === 'string' ? value : '';
     };
     const number = (key: string): number | null => (/^\d+$/.test(text(key)) ? Number(text(key)) : text(key) === '' ? null : -1);
-    const oneOf = <T extends string>(allowed: T[], key: string, otherwise: T): T => allowed.find((value) => value === text(key)) ?? otherwise;
+    const oneOf = <T extends string>(allowed: readonly T[], key: string, otherwise: T): T => allowed.find((value) => value === text(key)) ?? otherwise;
     const direction = computed<Direction>(() => (text('dir') === 'asc' ? 'asc' : 'desc'));
     const merged = (changes: Record<string, string | number | null>): LocationQueryRaw => {
         const kept = Object.entries({ ...route.query, ...changes }).filter(([, value]) => value !== null && value !== '');
@@ -27,9 +27,9 @@ export function useAddress() {
         number,
         direction,
         sort: computed(() => oneOf(SORTS, 'sort', 'call')),
-        linkOrder: (list: 'callers' | 'callees') => ({
+        linkOrder: <T extends string = LinkSortKey>(list: string, allowed: readonly T[] = LINK_SORTS as string[] as T[]) => ({
             page: number(list) ?? 1,
-            sort: oneOf(LINK_SORTS, `${list}Sort`, 'call'),
+            sort: oneOf(allowed, `${list}Sort`, 'call' as T),
             dir: text(`${list}Dir`) === 'asc' ? ('asc' as const) : ('desc' as const),
         }),
         differenceSort: computed(() => oneOf(DIFFERENCE_SORTS, 'sort', 'selfTime')),

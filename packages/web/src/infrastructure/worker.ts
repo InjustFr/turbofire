@@ -1,5 +1,6 @@
 import { ProfileError, visible } from '@turbofire/profile';
 import type { Failure, FailureCode } from '../domain/model.ts';
+import { callsPage, flamePage } from './graphs.ts';
 import type { Answer, Method, Methods, Request } from './protocol.ts';
 import { comparison, detail, differenceDetail, differencePage, load, overview, table, type Compared, type Loaded } from './store.ts';
 
@@ -72,6 +73,8 @@ const methods: { [M in Method]: (args: Methods[M][0]) => Promise<Methods[M][1]> 
         return { summary: loaded.summary, table: table(loaded, args.sort, args.dir, args.search, args.page), slowest: loaded.slowest };
     },
     detail: async (args) => found(detail(await profile(args.profile), args.fn, args.callers, args.callees)),
+    calls: async (args) => found(callsPage(await profile(args.profile), args)),
+    flame: async (args) => flamePage(await profile(args.profile), args),
     compare: async (args) => (await compared(args.before, args.after)).summary,
     differences: async (args) => differencePage(await compared(args.before, args.after), args.sort, args.dir, args.only, args.page),
     difference: async (args) => found(differenceDetail(await compared(args.before, args.after), args.fn, args.page)),

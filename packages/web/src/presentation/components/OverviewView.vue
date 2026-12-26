@@ -49,7 +49,6 @@ const nothing = useNothing(() => data.value?.summary);
                 :flame="data.flame"
                 :total="data.summary.time"
                 :sampled="data.summary.sampled"
-                :slowest="data.sentence.target?.id ?? null"
             />
             <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="data.sentence.target?.id ?? null" />
             <p>

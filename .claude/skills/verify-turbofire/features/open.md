@@ -2,17 +2,17 @@
 
 ## Sub-features
 
-List of recent profiles, overview (sentence, four figures, flame graph, ten first functions), function table (call order, sort, search, pages), function detail (callers, callees, call stack, copy), comparison, refusals.
+List of recent profiles, overview (sentence, four figures, flame graph, ten first functions), function table (call order, sort, search, pages), function detail (callers, callees, call stack, copy), call graph (groups, one function with its callers and callees, list of calls), flame graph page (zoom, search, list of blocks), both in time or memory, comparison, refusals.
 
 ## How to get to it (user POV)
 
-`npm run build`, then `npx turbofire open [profile]` and the printed address. Navigation: Overview, Functions, Compare.
+`npm run build`, then `npx turbofire open [profile]` and the printed address. Navigation: Overview, Functions, Call graph, Flame graph, Compare.
 
 ## Driving it
 
-`make journey` records two versions of a script with `turbofire run` and follows the path from the overview to the guilty function and a comparison, with the mouse and with the keyboard, and fails on any request leaving the address. `npm test` covers the rules of the sentence, the flame graph, the call stack and the comparison sentence, and what the server refuses.
+`make journey` records two versions of a script with `turbofire run` and follows the path from the overview to the guilty function and a comparison, then goes through the call graph and the flame graph page, with the mouse and with the keyboard, and fails on any request leaving the address. `npm test` covers the rules of the sentence, the flame graph, the call stack and the comparison sentence, and what the server refuses.
 
-By hand: trace `bench/workloads/orders.php`, open it, and compare the figures with `turbofire report` on the same file: they are the same. Look at 390, 1024, 1280 and 1440 px, with a sampled Node profile, a truncated file and an empty folder.
+By hand: trace `bench/workloads/orders.php`, open it, and compare the figures with `turbofire report` on the same file: they are the same. Look at 390, 1024, 1280 and 1440 px, with a sampled Node profile, a recursive script, a deep request, a truncated file and an empty folder.
 
 ## Gotchas
 

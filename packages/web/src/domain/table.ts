@@ -33,6 +33,9 @@ function ranks(keys: Key[]): { of: (key: number | string) => number; count: numb
 
 export function order(count: number, key: (id: number) => Key, direction: Direction): Int32Array {
     const keys = Array.from({ length: count }, (_, id) => key(id));
+    if (direction === 'asc' && keys.every((value, id) => typeof value === 'number' && (id === 0 || value >= (keys[id - 1] as number)))) {
+        return new Int32Array(count).map((_, id) => id);
+    }
     const { of, count: distinct } = ranks(keys);
     const buckets = keys.map((value) => (value === null ? distinct : direction === 'asc' ? of(value) : distinct - 1 - of(value)));
     const starts = new Int32Array(distinct + 2);
