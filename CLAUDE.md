@@ -5,6 +5,7 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 - `extension/engine.h`: the call tree, plain C with no PHP in it, proved by CBMC. Every elapsed nanosecond and byte is charged to exactly one node; inclusive figures are derived, never stored.
 - `extension/turbofire.c`: PHP hooks, request detection, JSON.
 - `verification/`: proofs, accuracy, container journeys. `bench/`: overhead.
+- `packages/profile` (`@turbofire/profile`): checks a profile and derives its figures, for every TypeScript tool. Node 22.13 or later, or 24; `make ts` runs its lint, types and tests.
 
 ## Rules
 
@@ -18,5 +19,7 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 - One branch and one pull request per feature, conventional title, `make qa` first.
 
 ## Profile format `turbofire/1`
+
+One JSON object. Header: `format` (`turbofire/1`), `runtime`, `runtimeVersion`, `mode` (`trace`), `createdAt` (Unix ms), `label` (script path, or request method and path), `time` (total, ns), `peakMemory` (bytes), `droppedCalls` (calls past the node limit).
 
 `functions`: `[name, file, line]`. `nodes`: `[parent, function, calls, self time ns, self memory bytes, self peak growth bytes]`, parent `-1` at the top and always before its children. `outside`: time, memory and peak spent in no function. Self times plus `outside` equal `time`.
