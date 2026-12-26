@@ -5,7 +5,7 @@ description: Drive the Turbofire profiler the way a user does (turbofire run and
 
 # Verify Turbofire
 
-Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRACE=1`, or a web request carrying the `X-Turbofire` token, each writing one JSON profile in `turbofire.output_dir`), the Node agent (`packages/node`, loaded with `node --import`, for a script or a server) and the `turbofire` command (`run` traces a script, `report` reads a profile, `open` serves the web interface).
+Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRACE=1`, or a web request carrying the `X-Turbofire` token, each writing one JSON profile in `turbofire.output_dir`), the Node agent (`packages/node`, loaded with `node --import`, for a script or a server) and the `turbofire` command (`run` traces a script, `report` reads a profile, `open` serves the web interface, `mcp` serves the profiles to an AI assistant).
 
 ## Launch
 
@@ -20,6 +20,7 @@ Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRAC
 | Question | Command |
 |---|---|
 | Do `run` and `report` work? | `npm ci`, `make test-run`, `npm test`, then [run](features/run.md) and [report](features/report.md) |
+| Does the MCP server answer an assistant? | `npm test`, `make test-run`, then [mcp](features/mcp.md) |
 | Does the web interface work? | `make journey`, then [open](features/open.md) |
 | What does a trace of this script give? | `.claude/skills/verify-turbofire/drive.sh <script.php> [name]` |
 | Are counts, memory and time right? | `make accuracy` |

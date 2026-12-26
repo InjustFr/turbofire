@@ -16,6 +16,7 @@ const USAGE = `Usage:
                                       print what changed between two profiles
       --json                          print it as JSON
       --limit <n>                     lines in each ranking (default 10)
+  turbofire mcp [folder]              serve the profiles of a folder to an AI assistant (MCP over stdio)
   turbofire --help
 `;
 
@@ -75,11 +76,21 @@ function parse<T extends ParseArgsOptionsConfig>(args: string[], options: T) {
     }
 }
 
+async function mcpCommand(args: string[]): Promise<number> {
+    const { values, positionals } = parse(args, { help: { type: 'boolean', short: 'h' } });
+    if (values.help === true) return help();
+    const [folder, extra] = positionals;
+    if (extra !== undefined) throw new UsageError(`unexpected argument ${extra}`);
+    const { serve } = await import('./mcp.ts');
+    return serve(folder);
+}
+
 async function main([command, ...args]: string[]): Promise<number> {
     if (command === '--help' || command === '-h') return help();
     if (command === 'run') return runCommand(args);
     if (command === 'open') return openCommand(args);
     if (command === 'report') return reportCommand(args);
+    if (command === 'mcp') return mcpCommand(args);
     throw new UsageError(command === undefined ? 'no command' : `unknown command ${command}`);
 }
 

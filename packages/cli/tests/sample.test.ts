@@ -136,6 +136,7 @@ describe('report on a sampled profile', () => {
             .filter((line) => line.startsWith('|'));
         expect(rows).toHaveLength(12);
         for (const line of rows) expect(line.match(/(?<!\\)\|/g)).toHaveLength(8);
+        expect(run([path])).toContain('\n\n``a|b`<x>');
     });
 
     it.each(['x', '\u{1F600}', '<', '"', '\\', '|', '\u0001', '`'])('stays under 64 KB with long %j texts', (character) => {

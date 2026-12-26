@@ -88,6 +88,7 @@ describe('report', () => {
         expect(rows).toHaveLength(12);
         for (const row of rows) expect(row.match(/(?<!\\)\|/g)).toHaveLength(10);
         expect(stdout).toContain('``a\\|b`<x>[y](z)*\\\\n# h\\x1b\\x7f\\x9b\\u{202e}\\u{2028}\\x00\\``');
+        expect(stdout).toContain('\n\n``a|b`<x>[y](z)*\\\\n# h\\x1b\\x7f\\x9b\\u{202e}\\u{2028}\\x00\\``, `php`');
     });
 
     it.each(['x', '\u{1F600}', '<', '"', '\\', '|', '\u0001', '`'])('stays under 64 KB and shortens long %j texts', (character) => {

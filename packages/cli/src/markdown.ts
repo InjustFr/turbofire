@@ -8,13 +8,13 @@ const TITLES: Record<Ranking, string> = {
     calls: 'Most called',
 };
 
-const COLUMNS = ['Function', 'Calls', 'Time/call', 'Self', 'Inclusive', 'Self net memory', 'Self peak growth', 'Location', 'Main caller'];
+export const COLUMNS = ['Function', 'Calls', 'Time/call', 'Self', 'Inclusive', 'Self net memory', 'Self peak growth', 'Location', 'Main caller'];
 
 export function code(text: string): string {
     const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length));
     const fence = '`'.repeat(longest + 1);
     const pad = /^`|`$|^ .* $/.test(text) ? ' ' : '';
-    return text === '' ? '(empty)' : `${fence}${pad}${text.replaceAll('|', '\\|')}${pad}${fence}`;
+    return text === '' ? '(empty)' : `${fence}${pad}${text}${pad}${fence}`;
 }
 
 function scaled(value: number, step: number, units: [string, ...string[]]): string {
@@ -31,7 +31,15 @@ export const duration = (ns: number): string => scaled(ns, 1000, ['ns', 'µs', '
 export const size = (bytes: number): string => scaled(bytes, 1024, ['B', 'KB', 'MB']);
 
 export function row(cells: (string | number)[]): string {
-    return `| ${cells.join(' | ')} |`;
+    return `| ${cells.map((cell) => String(cell).replaceAll('|', '\\|')).join(' | ')} |`;
+}
+
+export function table(columns: string[], lines: (string | number)[][]): string {
+    return [row(columns), row(columns.map(() => '---')), ...lines.map(row)].join('\n');
+}
+
+export function location(file: string | null, line: number): string {
+    return file === null ? 'built in' : code(`${file}:${line}`);
 }
 
 function caller({ mainCaller, callsFromItself }: Line): string {
@@ -39,7 +47,7 @@ function caller({ mainCaller, callsFromItself }: Line): string {
     return [main, callsFromItself ? `itself ×${callsFromItself}` : ''].filter(Boolean).join(', ');
 }
 
-function cells(line: Line): (string | number)[] {
+export function cells(line: Line): (string | number)[] {
     return [
         code(line.name),
         line.calls,
@@ -48,7 +56,7 @@ function cells(line: Line): (string | number)[] {
         duration(line.inclusiveTimeNs),
         size(line.selfNetMemoryBytes),
         size(line.selfPeakGrowthBytes),
-        line.file === null ? 'built in' : code(`${line.file}:${line.line}`),
+        location(line.file, line.line),
         caller(line),
     ];
 }
@@ -68,8 +76,7 @@ export function markdown(facts: Facts): string {
     if (facts.functionCount === 0) parts.push('No function call was recorded.');
     for (const [name, lines] of Object.entries(facts.rankings) as [Ranking, Line[]][]) {
         if (lines.length === 0) continue;
-        const table = [row(COLUMNS), row(COLUMNS.map(() => '---')), ...lines.map((line) => row(cells(line)))];
-        parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table.join('\n'));
+        parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table(COLUMNS, lines.map(cells)));
     }
     return `${parts.join('\n\n')}\n`;
 }
@@ -134,7 +141,7 @@ function differenceCells(line: ComparisonLine): string[] {
         changed(line.timePerCallNs, duration),
         changed(line.selfNetMemoryBytes, size),
         changed(line.selfPeakGrowthBytes, size),
-        line.file === null ? 'built in' : code(`${line.file}:${line.line}`),
+        location(line.file, line.line),
         callerCell(line),
     ];
 }
@@ -149,11 +156,10 @@ export function comparisonMarkdown(facts: ComparisonFacts): string {
     const parts = [
         '# Turbofire comparison',
         [`- Before: ${identity(facts.before)}`, `- After: ${identity(facts.after)}`].join('\n'),
-        [
-            row(['', 'Before', 'After', 'Difference']),
-            row(['---', '---', '---', '---']),
-            ...totals.map(([name, change, format]) => row([name, ...sides(change, format)])),
-        ].join('\n'),
+        table(
+            ['', 'Before', 'After', 'Difference'],
+            totals.map(([name, change, format]) => [name, ...sides(change, format)]),
+        ),
         `New functions: ${facts.newFunctions}. Gone functions: ${facts.goneFunctions}.`,
         ...facts.warnings.map((warning) => `Warning: ${warning}`),
         ...facts.notes,
@@ -171,12 +177,7 @@ export function comparisonMarkdown(facts: ComparisonFacts): string {
             leftOutAsNoise === 0 ? '' : ` ${leftOutAsNoise} left out: their difference is small and may be noise.`;
         parts.push(`${lines.length} of ${differing} functions that differ are shown.${leftOut}`);
         if (lines.length === 0) continue;
-        const table = [
-            row(DIFFERENCE_COLUMNS),
-            row(DIFFERENCE_COLUMNS.map(() => '---')),
-            ...lines.map((line) => row(differenceCells(line))),
-        ];
-        parts.push(table.join('\n'));
+        parts.push(table(DIFFERENCE_COLUMNS, lines.map(differenceCells)));
     }
     return `${parts.join('\n\n')}\n`;
 }

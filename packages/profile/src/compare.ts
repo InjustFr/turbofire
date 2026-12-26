@@ -49,7 +49,7 @@ export interface Comparison {
     pathsDiffer: boolean;
 }
 
-const LINE_NUMBERS = /:\d+(?=\})|\(\d+\)(?= : eval\(\)'d code)|:\d+\$[0-9a-f]+/g;
+export const LINE_NUMBERS = /:\d+(?=\})|\(\d+\)(?= : eval\(\)'d code)|:\d+\$[0-9a-f]+/g;
 
 interface Found {
     row: FunctionRow;

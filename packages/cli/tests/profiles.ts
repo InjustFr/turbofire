@@ -8,6 +8,7 @@ let written = 0;
 export function writeProfile(folder: string, functions: Entry[], nodes: Node[], header: object = {}): string {
     const path = join(folder, `${written++}.json`);
     const time = nodes.reduce((total, node) => total + node[3], 0);
+    const { functions: entries = functions, nodes: links = nodes, ...fields } = header as { functions?: unknown; nodes?: unknown };
     writeFileSync(
         path,
         JSON.stringify({
@@ -21,9 +22,9 @@ export function writeProfile(folder: string, functions: Entry[], nodes: Node[], 
             peakMemory: 2048,
             droppedCalls: 0,
             outside: [0, 0, 0],
-            functions,
-            nodes,
-            ...header,
+            ...fields,
+            functions: entries,
+            nodes: links,
         }),
     );
     return path;

@@ -62,6 +62,11 @@ export interface TraceProfile extends Header {
 
 export type Profile = TraceProfile | SampleProfile;
 
+export type Summary = Header & { time: number } & (
+        | { mode: 'trace'; droppedCalls: number }
+        | { mode: 'sample'; counts: boolean }
+    );
+
 export class ProfileError extends Error {
     override readonly name = 'ProfileError';
 }
@@ -216,10 +221,14 @@ function readHeader(data: Partial<Record<string, unknown>>): Header {
     };
 }
 
+function readCounts(data: Partial<Record<string, unknown>>): boolean {
+    const counts = data['counts'];
+    return typeof counts === 'boolean' ? counts : refuse('counts', 'a boolean');
+}
+
 function readSample(data: Partial<Record<string, unknown>>): SampleProfile {
     const header = readHeader(data);
-    const counts = data['counts'];
-    if (typeof counts !== 'boolean') refuse('counts', 'a boolean');
+    const counts = readCounts(data);
     const outside = data['outside'];
     if (!isTuple(outside, 2)) refuse('outside', 'an array of 2 figures');
     const figures = {
@@ -252,14 +261,28 @@ function readTrace(data: Partial<Record<string, unknown>>): TraceProfile {
     return profile;
 }
 
-export function readProfile(text: string): Profile {
-    const data = parse(text);
+function readMode(data: Partial<Record<string, unknown>>): Profile['mode'] {
     if (data['format'] !== 'turbofire/1') {
         throw new ProfileError('format: this format is not supported, expected turbofire/1');
     }
-    if (data['mode'] === 'sample') return readSample(data);
-    if (data['mode'] !== 'trace') {
+    const mode = data['mode'];
+    if (mode !== 'trace' && mode !== 'sample') {
         throw new ProfileError('mode: this mode is not supported, expected trace or sample');
     }
-    return readTrace(data);
+    return mode;
+}
+
+export function readProfile(text: string): Profile {
+    const data = parse(text);
+    return readMode(data) === 'sample' ? readSample(data) : readTrace(data);
+}
+
+export function readSummary(text: string): Summary {
+    const data = parse(text);
+    const mode = readMode(data);
+    const header = readHeader(data);
+    const time = natural(data, 'time');
+    return mode === 'trace'
+        ? { ...header, mode, time, droppedCalls: natural(data, 'droppedCalls') }
+        : { ...header, mode, time: time + natural(data, 'idle'), counts: readCounts(data) };
 }

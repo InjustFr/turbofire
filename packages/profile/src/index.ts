@@ -11,6 +11,7 @@ export {
 export { inflated, mainCaller, visible } from './shared.ts';
 export {
     compare,
+    LINE_NUMBERS,
     type CallerChange,
     type Change,
     type Comparison,
@@ -21,6 +22,7 @@ export {
 export {
     ProfileError,
     readProfile,
+    readSummary,
     type Estimate,
     type Figures,
     type Profile,
@@ -29,5 +31,6 @@ export {
     type SampleFunction,
     type SampleNode,
     type SampleProfile,
+    type Summary,
     type TraceProfile,
 } from './read.ts';
