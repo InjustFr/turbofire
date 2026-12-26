@@ -136,7 +136,7 @@ export async function run(script: string, args: string[]): Promise<number> {
         if (profiles.length === 0) say(`no profile was written in ${folder} (script killed, or folder full or not writable)`);
         for (const profile of profiles) {
             say(`profile: ${profile}`);
-            say(`read it with: turbofire report ${quoted(profile)}`);
+            if (process.env['TURBOFIRE_MODE'] !== 'sample') say(`read it with: turbofire report ${quoted(profile)}`);
         }
         return code;
     } catch (error) {

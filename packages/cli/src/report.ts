@@ -130,7 +130,7 @@ function load(path: string): TraceProfile {
     if (!stats.isFile()) throw new ProfileError('it is not a file');
     if (stats.size > LARGEST_FILE) throw new ProfileError('the file is too large to load (over 128 MB)');
     const profile = readProfile(readFileSync(path, 'utf8'));
-    if (profile.mode !== 'trace') throw new ProfileError('mode: sampled Node profiles cannot be reported yet');
+    if (profile.mode !== 'trace') throw new ProfileError('mode: sampled profiles cannot be reported yet');
     return profile;
 }
 

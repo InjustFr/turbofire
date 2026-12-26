@@ -99,7 +99,7 @@ static zend_string *tf_copy(zend_string *value)
 	return value ? zend_string_copy(value) : NULL;
 }
 
-static uint32_t tf_function_id(zend_turbofire_globals *g, zend_function *func)
+static zend_always_inline uint32_t tf_function_id(zend_turbofire_globals *g, zend_function *func)
 {
 	bool user = ZEND_USER_CODE(func->type);
 	zend_string *name = func->common.function_name;
@@ -333,7 +333,6 @@ static bool tf_sampler_start(tf_sampler *sampler)
 
 static bool tf_jit_loses_values(void)
 {
-	/* opcache's function JIT with register allocation loses local variables when PHP takes an interrupt (seen on 8.3 to 8.6) */
 	const char *jit = zend_ini_string(ZEND_STRL("opcache.jit"), 0);
 	if (!jit || !zend_ini_long(ZEND_STRL("opcache.jit_buffer_size"), 0)) {
 		return false;

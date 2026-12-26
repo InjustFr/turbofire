@@ -2,11 +2,11 @@
 
 ## Sub-features
 
-Token check, classic requests, FrankenPHP worker requests, query strings left out.
+Token check, trace or sample mode, concurrent requests, classic requests, FrankenPHP worker requests, query strings left out.
 
 ## How to get to it (user POV)
 
-Set `turbofire.token` in php.ini, then send the header `X-Turbofire: <token>`.
+Set `turbofire.token` in php.ini, then send the header `X-Turbofire: <token>`, and `X-Turbofire-Mode: sample` to sample instead of tracing.
 
 ## Driving it with make worker
 

@@ -163,7 +163,7 @@ describe('report', () => {
         const sample = { mode: 'sample', counts: false, idle: 0, timeInterval: 1, memoryInterval: 1, outside: [0, 0] };
         const { stdout, stderr, status } = turbofire(['report', profile([], [], sample)]);
         expect([status, stdout]).toEqual([1, '']);
-        expect(stderr).toContain('mode: sampled Node profiles cannot be reported yet');
+        expect(stderr).toContain('mode: sampled profiles cannot be reported yet');
     });
 
     it('stays quiet when its output is closed early', () => {

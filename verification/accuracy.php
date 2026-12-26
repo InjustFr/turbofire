@@ -37,9 +37,9 @@ function body(int $depth, array $path, array &$truth, int &$budget): string
     return $code;
 }
 
-function run(string $script, string $extension, bool $trace, string $dir): string
+function run(string $script, string $extension, bool $trace, string $dir, string $mode = 'trace'): string
 {
-    $process = proc_open([PHP_BINARY, '-n', '-d', "extension=$extension", '-d', "turbofire.output_dir=$dir", $script], [1 => ['pipe', 'w']], $pipes, null, ['TURBOFIRE_TRACE' => $trace ? '1' : '0']);
+    $process = proc_open([PHP_BINARY, '-n', '-d', "extension=$extension", '-d', "turbofire.output_dir=$dir", $script], [1 => ['pipe', 'w']], $pipes, null, ['TURBOFIRE_TRACE' => $trace ? '1' : '0', 'TURBOFIRE_MODE' => $mode]);
     $output = stream_get_contents($pipes[1]);
     proc_close($process) === 0 || fail("program failed: $script\n$output");
     return $output;
@@ -116,6 +116,79 @@ foreach ([200, 1_000, 5_000, 20_000] as $micro) {
     $error = abs($ours - $php) / $php * 100;
     $wrong += $error > 1 ? 1 : 0;
     printf("time: 10 x %d us, PHP's clock %.3f ms, Turbofire %.3f ms, difference %.3f%%\n", $micro, $php / 1e6, $ours / 1e6, $error);
+}
+const SHARE_POINTS = 5;
+
+function shares(array $profile, array $names): array
+{
+    $paths = [];
+    $spent = array_fill_keys($names, 0);
+    foreach ($profile['nodes'] as $i => [$parent, $function]) {
+        $paths[$i] = [...($parent < 0 ? [] : $paths[$parent]), $profile['functions'][$function][0]];
+        $time = $profile['nodes'][$i][$profile['mode'] === 'sample' ? 2 : 3];
+        foreach ($names as $name) {
+            $spent[$name] += array_diff(explode('>', $name), $paths[$i]) ? 0 : $time;
+        }
+    }
+    return array_map(fn (int $time) => $time / $profile['time'] * 100, $spent);
+}
+
+function recorded(string $script, string $extension, string $dir, string $mode): array
+{
+    $output = run($script, $extension, true, $dir, $mode);
+    $profile = json_decode(file_get_contents(glob("$dir/*.json")[0]), true);
+    array_map(unlink(...), glob("$dir/*.json"));
+    return [json_decode($output, true), $profile];
+}
+
+const CLOCK = <<<'P'
+<?php
+$spent = [];
+function spin(int $ms): void { $end = hrtime(true) + $ms * 1_000_000; while (hrtime(true) < $end); }
+function timed(string $name, Closure $work): void { global $spent; $start = hrtime(true); $work(); $spent[$name] = ($spent[$name] ?? 0) + hrtime(true) - $start; }
+$begin = hrtime(true);
+
+P;
+const REPORT = <<<'P'
+
+$total = hrtime(true) - $begin;
+echo json_encode(array_map(fn ($time) => $time / $total * 100, $spent));
+P;
+
+$builtin = PHP_VERSION_ID >= 80400 ? "'usleep'" : "'waits'";
+$programs = [
+    'unequal shares' => ['function large() { spin(60); } function middle() { spin(30); } function small() { spin(10); } for ($i = 0; $i < 12; $i++) { timed("large", large(...)); timed("middle", middle(...)); timed("small", small(...)); }', ['large' => 'large', 'middle' => 'middle', 'small' => 'small']],
+    'two callers' => ['function work(int $ms) { spin($ms); } function often() { work(70); } function rare() { work(30); } for ($i = 0; $i < 11; $i++) { timed("often", often(...)); timed("rare", rare(...)); }', ['often' => 'often>work', 'rare' => 'rare>work']],
+    'long built-in call' => ['function waits() { usleep(60_000); } function works() { spin(40); } for ($i = 0; $i < 11; $i++) { timed("waits", waits(...)); timed("works", works(...)); }', ['waits' => PHP_VERSION_ID >= 80400 ? 'waits>usleep' : 'waits', 'works' => 'works']],
+    'fibers' => ['function inFiber() { while (true) { timed("inFiber", fn () => spin(30)); Fiber::suspend(); } } function outside() { spin(70); } $fiber = new Fiber(inFiber(...)); $fiber->start(); timed("outside", outside(...)); for ($i = 0; $i < 11; $i++) { $fiber->resume(); timed("outside", outside(...)); }', ['inFiber' => 'inFiber', 'outside' => 'outside']],
+];
+foreach ($programs as $label => [$code, $names]) {
+    file_put_contents($script, CLOCK . $code . REPORT);
+    [$truth, $profile] = recorded($script, $extension, $dir, 'sample');
+    $found = shares($profile, array_values($names));
+    foreach ($names as $name => $path) {
+        $error = abs($found[$path] - $truth[$name]);
+        $wrong += $error > SHARE_POINTS || $profile['time'] < 1e9 ? 1 : 0;
+        printf("sampled, %s: %s had %.1f%% of %.2f s, Turbofire says %.1f%%\n", $label, $name, $truth[$name], $profile['time'] / 1e9, $found[$path]);
+    }
+}
+
+$code = 'function leaf(int $x): int { return $x + 1; } function many() { $x = 0; for ($i = 0; $i < 10_000_000; $i++) { $x = leaf($x); } } function none() { $x = 0; for ($i = 0; $i < 40_000_000; $i++) { $x = $x + 1; } } for ($r = 0; $r < 8; $r++) { timed("many", many(...)); timed("none", none(...)); }';
+file_put_contents($script, CLOCK . $code . REPORT);
+$runs = [];
+for ($i = 0; $i < 3; $i++) {
+    $runs['off'][] = json_decode(shell_exec(escapeshellarg(PHP_BINARY) . ' -n ' . escapeshellarg($script)), true);
+    foreach (['sample', 'trace'] as $mode) {
+        [, $profile] = recorded($script, $extension, $dir, $mode);
+        $runs[$mode][] = shares($profile, ['many', 'none']);
+        $wrong += $profile['time'] < 1e9 ? 1 : 0;
+    }
+}
+$median = function (array $values): float { sort($values); return $values[1]; };
+foreach (['many', 'none'] as $name) {
+    [$truth, $sampled, $traced] = array_map(fn (string $mode) => $median(array_column($runs[$mode], $name)), ['off', 'sample', 'trace']);
+    $wrong += abs($sampled - $truth) > SHARE_POINTS ? 1 : 0;
+    printf("tiny calls, median of 3: %s has %.1f%% without the extension, sampling says %.1f%%, tracing %.1f%%\n", $name, $truth, $sampled, $traced);
 }
 unlink($script);
 is_dir($dir) && rmdir($dir);

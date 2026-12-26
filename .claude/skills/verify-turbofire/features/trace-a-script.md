@@ -6,11 +6,15 @@ Exact call counts per caller, self time, memory, recursion, exceptions, `exit`, 
 
 ## How to get to it (user POV)
 
-`TURBOFIRE_TRACE=1 php -d extension=turbofire.so script.php`
+`TURBOFIRE_TRACE=1 php -d extension=turbofire.so script.php`, with `TURBOFIRE_MODE=sample` to sample instead of tracing.
 
 ## Driving it with drive.sh
 
 `.claude/skills/verify-turbofire/drive.sh bench/workloads/orders.php`: `Order::total` is called far more than any other method, `0 dropped calls`, and `var/evidence/orders/` holds the profile. Then `make accuracy`: `0 programs wrong`.
+
+## Sampling
+
+`TURBOFIRE_MODE=sample .claude/skills/verify-turbofire/drive.sh <script.php>` writes a `sample` profile: estimated time per call path, no calls, no memory. `make accuracy` compares the shares with the program's own clock.
 
 ## Gotchas
 
