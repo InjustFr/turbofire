@@ -4,6 +4,18 @@ A performance profiler for PHP and Node, made to be read by people and by AI ass
 
 **Status: early.** The PHP extension and the Node agent work and are tested. The `run`, `report` and `open` commands (the web interface), comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface draws a flame graph on the overview, a call graph of who calls whom, and a full page flame graph with zoom and search, both in time or memory.
 
+## Try it
+
+With nothing but Docker: a slow PHP page, a slow Node page and the interface that explains them.
+
+```sh
+git clone https://github.com/InjustFr/turbofire.git
+cd turbofire/demo
+docker compose up
+```
+
+The interface is at http://127.0.0.1:7227/. [demo/README.md](demo/README.md) records the pages.
+
 ## Use it
 
 ### PHP
@@ -108,6 +120,8 @@ npx turbofire open /tmp/turbofire/1798299926917-0123456789abcdef.json
 `open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled Node profiles open too, their figures marked as estimated; only PHP profiles can be compared.
 
 The server listens on `127.0.0.1` only, refuses any other `Host`, serves nothing but its own files and the `.json` profiles directly in that folder, and the page sends nothing anywhere. It has no password: **while it runs, other programs and other users of the same machine can read the profiles of that folder.** Stop it when you are done, above all on a shared machine.
+
+`open --listen <IPv4 address>:<port>` listens there instead, for a container whose port is published on `127.0.0.1`. It then answers the `Host` `127.0.0.1` with any port, so the published port may differ, and refuses any other. That check is not a password: **whoever reaches the port can read the profiles**. Never publish it on another address.
 
 Without Node, set an environment variable:
 
@@ -331,6 +345,29 @@ In Compose, the same options are the keys `user` (the two numbers printed by `id
 The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user. This does not work with `php-fpm`, which does not run its workers as root.
 
 If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
+
+To look at these profiles with no Node on your machine, add the Turbofire interface to your compose file. Compose builds it from this repository:
+
+```yaml turbofire-compose
+services:
+  turbofire:
+    build: https://github.com/InjustFr/turbofire.git#main
+    user: "1000:1000"
+    read_only: true
+    volumes:
+      - ./profiles:/tmp/turbofire:ro
+    ports:
+      - "127.0.0.1:7227:7227"
+```
+
+Give it the same `user` and the same profile folder as your app: a profile has mode 0600, so only the user who wrote it reads it. With rootless Docker, where your app runs as root in its container, write `user: "0:0"`. Then open http://127.0.0.1:7227/. An app that writes as another user needs its own folder and its own interface.
+
+The same image runs `report`, and the [MCP server](#ai-assistants) over stdin and stdout (in an MCP client, give `docker` as the command and the rest as its arguments, with `-f /path/to/compose.yaml` after `compose`):
+
+```sh
+docker compose run --rm -T turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
+docker compose run --rm -T turbofire mcp
+```
 
 **Keep these lines in a development stage, never in production.** A set token slows every request, traced or not (see [What it costs](#what-it-costs)). Anyone who has the token can make your server trace and write files. Profiles reveal function names, file paths and request paths.
 

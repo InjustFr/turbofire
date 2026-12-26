@@ -1,3 +1,4 @@
+import { visible } from '@turbofire/profile';
 import type { Failure, Listing } from '../domain/model.ts';
 import type { Answer, Method, Methods, Request } from './protocol.ts';
 
@@ -59,12 +60,15 @@ function isListing(value: unknown): value is Listing {
 
 export async function list(): Promise<Listing> {
     let data: unknown;
+    let refused: string | undefined;
     try {
         const response = await fetch('/api/profiles');
-        data = await response.json();
+        if (response.status === 403) refused = await response.text();
+        else data = await response.json();
     } catch {
         throw new LoadError({ code: 'unreachable', reason: '' });
     }
+    if (refused !== undefined) throw new LoadError({ code: 'folder', reason: visible(refused) });
     if (!isListing(data)) throw new LoadError({ code: 'unreachable', reason: '' });
     return data;
 }

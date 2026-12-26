@@ -1,8 +1,9 @@
 import { accessSync, closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { isIPv4 } from 'node:net';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { ProfileError, readProfile } from '@turbofire/profile';
-import { LARGEST_FILE, REASONS } from './report.ts';
+import { LARGEST_FILE, REASONS, reason } from './report.ts';
 import { visible } from './text.ts';
 
 const LISTED = 100;
@@ -10,6 +11,11 @@ const START = 64 * 1024;
 const END = 64;
 const SMALL_FILE = 1024 * 1024;
 const DEFAULT_FOLDER = '/tmp/turbofire';
+const LISTEN_REASONS: Partial<Record<string, string>> = {
+    EADDRINUSE: 'the port is taken',
+    EADDRNOTAVAIL: 'this machine has no such address',
+    EACCES: 'permission denied',
+};
 const ROOT = resolve(import.meta.dirname, '../../..');
 
 const TYPES: Partial<Record<string, string>> = {
@@ -36,8 +42,9 @@ function names(folder: string): string[] {
         return readdirSync(folder, { withFileTypes: true })
             .filter((entry) => entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('.'))
             .map((entry) => entry.name);
-    } catch {
-        return [];
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
     }
 }
 
@@ -121,6 +128,17 @@ export function listing(folder: string, given?: string) {
     return { total: all.length, profiles };
 }
 
+function list(response: ServerResponse, folder: string, given: string | undefined): void {
+    let found: ReturnType<typeof listing>;
+    try {
+        found = listing(folder, given);
+    } catch (error) {
+        text(response, 403, visible(reason(error)));
+        return;
+    }
+    send(response, 200, 'application/json', JSON.stringify(found));
+}
+
 function assets(dist: string): Map<string, string> {
     const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((found) => found.isFile());
     return new Map(
@@ -140,15 +158,18 @@ function text(response: ServerResponse, status: number, body: string): void {
     send(response, status, 'text/plain; charset=utf-8', body);
 }
 
-function profile(response: ServerResponse, folder: string, segment: string): void {
-    let name: string;
+function known(folder: string, segment: string): string | undefined {
     try {
-        name = decodeURIComponent(segment);
+        const name = decodeURIComponent(segment);
+        return names(folder).includes(name) ? name : undefined;
     } catch {
-        text(response, 404, 'not found');
-        return;
+        return undefined;
     }
-    if (!names(folder).includes(name)) {
+}
+
+function profile(response: ServerResponse, folder: string, segment: string): void {
+    const name = known(folder, segment);
+    if (name === undefined) {
         text(response, 404, 'not found');
         return;
     }
@@ -166,11 +187,22 @@ function profile(response: ServerResponse, folder: string, segment: string): voi
     }
 }
 
-export function serve(folder: string, dist: string, given?: string): Promise<{ server: Server; url: string }> {
+export interface Address {
+    host: string;
+    port: number;
+}
+
+export function address(value: string): Address | null {
+    const [, host = '', port = ''] = /^([^:]+):(\d{1,5})$/.exec(value) ?? [];
+    return isIPv4(host) && Number(port) <= 65535 ? { host, port: Number(port) } : null;
+}
+
+export function serve(folder: string, dist: string, given?: string, listen?: Address): Promise<{ server: Server; url: string }> {
     const files = assets(dist);
     let host = '';
     const answer = (request: IncomingMessage, response: ServerResponse): void => {
-        if (request.headers.host !== host) {
+        const sent = request.headers.host ?? '';
+        if (listen ? !/^127\.0\.0\.1(:\d{1,5})?$/.test(sent) : sent !== host) {
             text(response, 421, 'unknown host');
             return;
         }
@@ -181,7 +213,7 @@ export function serve(folder: string, dist: string, given?: string): Promise<{ s
         const [path = ''] = (request.url ?? '').split('?');
         const file = files.get(path === '/' ? '/index.html' : path);
         if (file !== undefined) send(response, 200, TYPES[extname(file)] ?? 'application/octet-stream', readFileSync(file));
-        else if (path === '/api/profiles') send(response, 200, 'application/json', JSON.stringify(listing(folder, given)));
+        else if (path === '/api/profiles') list(response, folder, given);
         else if (path.startsWith('/api/profiles/')) profile(response, folder, path.slice('/api/profiles/'.length));
         else text(response, 404, 'not found');
     };
@@ -194,9 +226,9 @@ export function serve(folder: string, dist: string, given?: string): Promise<{ s
     });
     return new Promise((done, failed) => {
         server.once('error', failed);
-        server.listen(0, '127.0.0.1', () => {
-            const address = server.address();
-            host = `127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+        server.listen(listen?.port ?? 0, listen?.host ?? '127.0.0.1', () => {
+            const bound = server.address();
+            host = `127.0.0.1:${typeof bound === 'object' && bound ? bound.port : 0}`;
             done({ server, url: `http://${host}/` });
         });
     });
@@ -218,7 +250,7 @@ function refused(path: string): string | { folder: string; name: string } {
     }
 }
 
-export async function open(path: string | undefined, dist = join(ROOT, 'packages/web/dist')): Promise<number> {
+export async function open(path: string | undefined, listen?: Address, dist = join(ROOT, 'packages/web/dist')): Promise<number> {
     let folder = DEFAULT_FOLDER;
     let query = '';
     let given: string | undefined;
@@ -238,7 +270,16 @@ export async function open(path: string | undefined, dist = join(ROOT, 'packages
         process.stderr.write(`turbofire: the interface is not built; build it with: npm run build (run it in ${visible(ROOT)})\n`);
         return 1;
     }
-    const { server, url } = await serve(folder, dist, given);
+    let served: Awaited<ReturnType<typeof serve>>;
+    try {
+        served = await serve(folder, dist, given, listen);
+    } catch (error) {
+        const { code, message } = error as NodeJS.ErrnoException;
+        const at = listen ? `${listen.host}:${listen.port}` : '127.0.0.1';
+        process.stderr.write(`turbofire: cannot listen on ${at}: ${LISTEN_REASONS[code ?? ''] ?? visible(code ?? message)}\n`);
+        return 1;
+    }
+    const { server, url } = served;
     const stopped = new Promise<void>((done) => {
         const stop = (): void => {
             server.close(() => {
@@ -249,8 +290,12 @@ export async function open(path: string | undefined, dist = join(ROOT, 'packages
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
     });
-    if (names(folder).length === 0) {
-        process.stdout.write(`turbofire: no profile in ${visible(folder)}; record one with: turbofire run <script.php>\n`);
+    try {
+        if (names(folder).length === 0) {
+            process.stdout.write(`turbofire: no profile in ${visible(folder)}; record one with: turbofire run <script.php>\n`);
+        }
+    } catch (error) {
+        process.stderr.write(`turbofire: cannot read ${visible(folder)}: ${visible(reason(error))}\n`);
     }
     process.stdout.write(`turbofire: open ${url}${query}\nturbofire: press Ctrl+C to stop\n`);
     await stopped;

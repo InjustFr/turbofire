@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-The extension added to a development image by the README's Dockerfile lines, token from the container's environment, profiles read from a mounted folder, FrankenPHP workers, PHP-FPM behind FastCGI.
+The extension added to a development image by the README's Dockerfile lines, token from the container's environment, profiles read from a mounted folder, FrankenPHP workers, PHP-FPM behind FastCGI, the interface service in a compose file ([demo](demo.md) covers the image).
 
 ## How to get to it (user POV)
 

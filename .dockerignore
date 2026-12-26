@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!packages
+packages/*/*
+!packages/*/package.json
+!packages/*/src
+!packages/web/index.html
+!packages/web/vite.config.ts
+!packages/web/tsconfig.json
+**/node_modules
+**/.DS_Store
