@@ -2,16 +2,56 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The web interface, comparing profiles, the `report` command and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands work from a clone of this repository. The web interface, comparing profiles and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
 ### PHP
 
-You need PHP 8.3 or later with its development headers, and a C compiler.
+You need PHP 8.3 or later with its development headers and a C compiler. The `turbofire` command also needs Node 22.13 or later (or 24); the extension itself does not need Node. The command is not on npm yet: run it from a clone.
 
 ```sh
+npm ci
 make extension
+npx turbofire run your-script.php --its-own-options
+npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
+```
+
+`node_modules/.bin/turbofire` also works from any other folder.
+
+`run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
+
+`report <profile>` reads a PHP profile (not yet a sampled Node one) and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
+
+| Option | Default | |
+|---|---|---|
+| `--json` | off | the same facts as one JSON object |
+| `--limit <n>` | `10` | lines in each ranking |
+
+An example, cut to one ranking:
+
+```markdown
+# Turbofire profile
+
+`/app/orders.php`, `php` `8.6.1`, 2026-12-26T16:08:24.260Z
+
+Total time 198 ms, peak memory 6.78 MB, 1895531 calls, 16 functions.
+
+Call counts are exact. Times come from tracing, which adds a small cost to each call.
+
+## Hottest by self time
+
+2 of 16 functions.
+
+| Function | Calls | Time/call | Self | Inclusive | Self net memory | Self peak growth | Location | Main caller |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Order::{closure:Order::total():5}` | 1316520 | 41.9 ns | 55.2 ms | 55.2 ms | 0 B | 0 B | `/app/orders.php:5` | `array_map` ×1316520 |
+| `array_map` | 109710 | 982 ns | 52.5 ms | 108 ms | 39.3 MB | 0 B | built in | `Order::total` ×109710 |
+```
+
+Without Node, set an environment variable:
+
+```sh
 TURBOFIRE_TRACE=1 php -d extension=$PWD/extension/modules/turbofire.so your-script.php
 ```
 
@@ -79,7 +119,7 @@ Profiles hold function names, file paths and the script path. They never hold ar
 
 ## In Docker
 
-Profile a page of an app that runs in Docker. You need nothing from Turbofire on your machine: your Dockerfile downloads the sources of the extension and builds them. This works on the official `php` images (NTS and ZTS, Debian and Alpine) and on FrankenPHP, for PHP 8.3 to 8.6.
+Profile a page of an app that runs in Docker. You need nothing from Turbofire on your machine: your Dockerfile downloads the sources of the extension and builds them. This works on the official `php` images (`cli`, `zts` and `php:*-fpm`, Debian and Alpine) and on FrankenPHP, for PHP 8.3 to 8.6.
 
 Add these lines at the end of your Dockerfile, with the `ARG` line at the very top, above your first `FROM`, and set `PHP` to your base image:
 
@@ -132,7 +172,27 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 The two `XDG` variables let FrankenPHP keep its certificates in a folder your user can write: without them it stops at startup.
 
-Request a page with the token, in the header `X-Turbofire`:
+With an official `php:*-fpm` image, behind your web server:
+
+```sh turbofire-run-fpm
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e TURBOFIRE_TOKEN=change-me \
+  -v "$PWD/profiles:/tmp/turbofire" \
+  -v "$PWD:/app" -w /app \
+  -p 127.0.0.1:9000:9000 \
+  my-app-dev
+```
+
+Keep `127.0.0.1` in `-p`: whoever reaches port 9000 can run PHP code.
+
+What to set with `php-fpm`:
+
+- Run the container as your user. Otherwise the image runs its workers as `www-data`, which cannot write in your folder, or writes profiles you cannot read.
+- Mount your app at the path your web server sends to PHP-FPM.
+- `clear_env` changes nothing: the token is read when PHP-FPM starts, so a new token needs a restart.
+- nginx and Apache pass the `X-Turbofire` header on their own.
+
+Request a page with the token, in the header `X-Turbofire` (with `php-fpm`, through your web server):
 
 ```sh
 curl -H 'X-Turbofire: change-me' http://localhost:8000/
@@ -141,9 +201,9 @@ curl -k -H 'X-Turbofire: change-me' https://localhost:8443/
 
 The profile is a JSON file in `profiles/`, in your project. Add `profiles/` to `.gitignore` and to `.dockerignore`. Without `TURBOFIRE_TOKEN`, or with an empty one, nothing is recorded.
 
-In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`.
+In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`. With `php-fpm`, publish no port: the web server reaches the service by its name, as in `app:9000`.
 
-The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user.
+The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user. This does not work with `php-fpm`, which does not run its workers as root.
 
 If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
 

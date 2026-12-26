@@ -7,14 +7,16 @@ import sys
 EXTENSION = ["extension/*", "Makefile"]
 PHPS = ["8.3-cli", "8.4-cli", "8.5-cli", "8.5-zts", "8.6-cli", "8.6-zts"]
 TYPESCRIPT = ["packages/*", "package.json", "package-lock.json", "tsconfig.base.json", "eslint.config.js", "Makefile"]
-IMAGES = ["php:8.3-cli", "php:8.6-zts", "php:8.5-cli-alpine", "dunglas/frankenphp:1-php8.3"]
+COMMAND_LINE = ["packages/cli/*", "packages/profile/*", "package.json", "package-lock.json", "tsconfig.base.json"]
+IMAGES = ["php:8.3-cli", "php:8.6-zts", "php:8.5-cli-alpine", "dunglas/frankenphp:1-php8.3", "php:8.6-fpm"]
 JOBS = {
     **{"PHP " + php: ("docker", "make test-image PHP_IMAGE=php:" + php, EXTENSION + ["verification/docker/extension.sh"]) for php in PHPS},
-    **{"Image " + image: ("docker", "make image BASE_IMAGE=" + image, EXTENSION + ["README.md", "verification/image.sh"]) for image in IMAGES},
+    **{"Image " + image: ("docker", "make image BASE_IMAGE=" + image, EXTENSION + ["README.md", "verification/image.sh"] + (["verification/fastcgi.py"] if image.endswith("-fpm") else [])) for image in IMAGES},
     "FrankenPHP workers": ("docker", "make worker", EXTENSION + ["verification/docker/*"]),
     "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
     "TypeScript": ("node22", "make ts", TYPESCRIPT),
     "TypeScript on Node 24": ("node24", "make ts", TYPESCRIPT),
+    "Run command": ("php node22", "make test-run", EXTENSION + COMMAND_LINE),
 }
 READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py", "bin/once.py"]
 
@@ -34,10 +36,13 @@ def self_test():
     images = ["Image " + image for image in IMAGES]
     assert plan(["README.md", "docs/guides/frontend.md"])["test"] == images
     assert plan(["verification/image.sh"])["test"] == images
+    assert plan(["verification/fastcgi.py"])["test"] == ["Image php:8.6-fpm"]
     assert plan(["CONTRIBUTING.md", "docs/guides/frontend.md"])["test"] == []
     assert plan(["extension/engine.h"])["test"] == [name for name in JOBS if not name.startswith("TypeScript")]
     assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]
-    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript", "TypeScript on Node 24"]
+    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command"]
+    assert plan(["packages/cli/src/run.ts"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command"]
+    assert "Run command" in plan(["extension/turbofire.c"])["test"]
     for path in ["extension/turbofire.c", "bench/overhead.php", "docs/guides/frontend.md"]:
         assert not any(name.startswith("TypeScript") for name in plan([path])["test"])
     agent = plan(["packages/node/src/agent.js"])["jobs"].values()
