@@ -27,17 +27,23 @@ export function merge({ parents, rows, times, memory, calls }: Tree): Paths {
     const grown = new Float64Array(size);
     const made = calls ? new Float64Array(size) : null;
     const pathOfNode = new Int32Array(size);
-    const found = new Map<number, number>();
+    let bits = 1;
+    while (2 ** bits < size * 2) bits++;
+    const slots = new Int32Array(2 ** bits);
     let count = 0;
     for (let node = 0; node < size; node++) {
         const parent = parents[node] as number;
         const up = parent === -1 ? -1 : (pathOfNode[parent] as number);
         const id = rows[node] as number;
-        const key = (up + 1) * size + id;
-        let path = found.get(key);
-        if (path === undefined) {
+        let slot = Math.imul(Math.imul(up, 0x9e3779b1) + id, 0x9e3779b1) >>> (32 - bits);
+        let path = (slots[slot] as number) - 1;
+        while (path !== -1 && (row[path] !== id || above[path] !== up)) {
+            slot = (slot + 1) % slots.length;
+            path = (slots[slot] as number) - 1;
+        }
+        if (path === -1) {
             path = count++;
-            found.set(key, path);
+            slots[slot] = count;
             row[path] = id;
             above[path] = up;
             level[path] = up === -1 ? 0 : (level[up] as number) + 1;
