@@ -105,7 +105,7 @@ npm run build
 npx turbofire open /tmp/turbofire/1798299926917-0123456789abcdef.json
 ```
 
-`open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled Node profiles open too, their figures marked as estimated; only PHP profiles can be compared. The page is in French when the browser is, otherwise in English.
+`open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled Node profiles open too, their figures marked as estimated; only PHP profiles can be compared.
 
 The server listens on `127.0.0.1` only, refuses any other `Host`, serves nothing but its own files and the `.json` profiles directly in that folder, and the page sends nothing anywhere. It has no password: **while it runs, other programs and other users of the same machine can read the profiles of that folder.** Stop it when you are done, above all on a shared machine.
 

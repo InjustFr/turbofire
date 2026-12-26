@@ -3,23 +3,12 @@ import { PHP_PROFILE } from '../../profile/tests/php-profile.ts';
 import { readProfile } from '../../profile/src/index.ts';
 import { comparisonFacts } from '../../cli/src/compare.ts';
 import { en } from '../src/i18n/en.ts';
-import { fr } from '../src/i18n/fr.ts';
 
 function fill(message: string, values: Record<string, string | number>): string {
     return message.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
 }
 
-function keys(messages: object, prefix = ''): string[] {
-    return Object.entries(messages).flatMap(([key, value]: [string, unknown]) =>
-        typeof value === 'object' && value !== null ? keys(value, `${prefix}${key}.`) : [`${prefix}${key}`],
-    );
-}
-
 describe('the words of the page', () => {
-    it('are all in French too', () => {
-        expect(keys(fr)).toEqual(keys(en));
-    });
-
     it('are those of turbofire report --compare', () => {
         const profile = readProfile(PHP_PROFILE);
         const other = { ...profile, label: 'other', runtimeVersion: '8.5.0', droppedCalls: 3 };

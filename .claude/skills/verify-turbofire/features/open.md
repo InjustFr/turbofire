@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-List of recent profiles, overview (sentence, route, ten first functions), function table (sort, search, pages), function detail (callers, callees, route, copy), comparison, French and English, refusals.
+List of recent profiles, overview (sentence, route, ten first functions), function table (sort, search, pages), function detail (callers, callees, route, copy), comparison, refusals.
 
 ## How to get to it (user POV)
 

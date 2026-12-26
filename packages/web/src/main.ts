@@ -1,7 +1,7 @@
 import { createApp } from 'vue';
 import { createRouter, createWebHashHistory } from 'vue-router';
 import App from './App.vue';
-import { createMessages, localeOf } from './i18n/index.ts';
+import { messages } from './i18n/index.ts';
 import ComparePage from './presentation/pages/ComparePage.vue';
 import FunctionsPage from './presentation/pages/FunctionsPage.vue';
 import OverviewPage from './presentation/pages/OverviewPage.vue';
@@ -18,4 +18,4 @@ const router = createRouter({
     ],
 });
 
-createApp(App).use(router).use(createMessages(localeOf(navigator.languages))).mount('#app');
+createApp(App).use(router).use(messages).mount('#app');
