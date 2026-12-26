@@ -11,7 +11,8 @@ JOBS = {
     **{"PHP " + php: ("docker", "make test-image PHP_IMAGE=php:" + php, EXTENSION + ["verification/docker/extension.sh"]) for php in PHPS},
     "FrankenPHP workers": ("docker", "make worker", EXTENSION + ["verification/docker/*"]),
     "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
-    "TypeScript": ("node", "make ts", TYPESCRIPT),
+    "TypeScript": ("node22", "make ts", TYPESCRIPT),
+    "TypeScript on Node 24": ("node24", "make ts", TYPESCRIPT),
 }
 READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py", "bin/once.py"]
 
@@ -29,11 +30,13 @@ def plan(changed):
 
 def self_test():
     assert plan(["README.md", "docs/guides/frontend.md"])["test"] == []
-    assert plan(["extension/engine.h"])["test"] == [name for name in JOBS if name != "TypeScript"]
+    assert plan(["extension/engine.h"])["test"] == [name for name in JOBS if not name.startswith("TypeScript")]
     assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]
-    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript"]
+    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript", "TypeScript on Node 24"]
     for path in ["extension/turbofire.c", "bench/overhead.php", "docs/guides/frontend.md"]:
-        assert "TypeScript" not in plan([path])["test"]
+        assert not any(name.startswith("TypeScript") for name in plan([path])["test"])
+    agent = plan(["packages/node/src/agent.js"])["jobs"].values()
+    assert sorted((job["stack"], job["run"]) for job in agent) == [("node22", "make ts"), ("node24", "make ts")]
     assert plan(["verification/step.c"])["test"] == []
     assert plan(["a-new-file.ts"])["test"] == list(JOBS)
     assert plan([])["test"] == list(JOBS)

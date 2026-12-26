@@ -1,10 +1,12 @@
 # Turbofire
 
-A performance profiler for PHP, and soon Node, made to be read by people and by AI assistants. It records exact call counts, time and memory for every caller and callee, on your own machine.
+A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension works and is tested. The web interface, comparing profiles, the `report` command, the MCP server and the Node agent are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The web interface, comparing profiles, the `report` command and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
+
+### PHP
 
 You need PHP 8.3 or later with its development headers, and a C compiler.
 
@@ -32,7 +34,51 @@ curl -H 'X-Turbofire: change-me' https://localhost/slow-page
 
 Profiles hold function names, file paths and the request path. They never hold arguments, query strings or headers.
 
+### Node
+
+Node 22.13 or later, or 24. Nothing to compile and no dependency: the agent is loaded with `--import` from a clone of this repository.
+
+```sh
+TURBOFIRE_TRACE=1 node --import /path/to/turbofire/packages/node/src/agent.js app.js
+```
+
+The profile covers the program from start to exit, `process.exit` and uncaught errors included. It keeps its exit code and output.
+
+For a server, set a secret, then start and stop a recording without restarting it:
+
+```sh
+TURBOFIRE_TOKEN=change-me node --import /path/to/turbofire/packages/node/src/agent.js server.js
+curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/start
+curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/stop
+```
+
+`/stop` answers with the path of the profile, which covers everything the process did in between. The listener only exists when a token is set, and only on `127.0.0.1`.
+
+| Variable | Default | |
+|---|---|---|
+| `TURBOFIRE_TRACE` | unset | `1` records from start to exit |
+| `TURBOFIRE_TOKEN` | unset | secret of the start and stop listener; none, no listener |
+| `TURBOFIRE_PORT` | `7226` | port of the listener; `0` picks a free one, printed on stderr |
+| `TURBOFIRE_OUTPUT_DIR` | `/tmp/turbofire` | where profiles go |
+| `TURBOFIRE_COUNTS` | unset | `1` adds exact call counts per function, at a high cost |
+
+With neither `TURBOFIRE_TRACE=1` nor `TURBOFIRE_TOKEN`, the agent does nothing.
+
+What a Node profile is and is not:
+
+- Time and memory are **estimates**, sampled every millisecond and every 32 KiB. A function far shorter than that may not appear.
+- Waiting (timers, network, `await`) is reported apart, as idle time, and charged to no function.
+- Memory is what was allocated on the JavaScript heap. `Buffer` contents and other native memory are not in it.
+- Call counts are exact but per function, not per caller, and absent for `async` functions, generators, the top level of a file and Node's own functions. While counting, V8 runs the program unoptimised, so **times are inflated**.
+- Only the main thread is recorded; worker threads run normally. A forked process writes its own profile.
+- A long recording grows in memory, and `/stop` blocks the event loop while it writes.
+- While recording, `SIGINT` and `SIGTERM` still leave a profile when the program has no handler of its own. Node delivers them between two turns of the event loop, so a program stuck in a loop then needs `SIGKILL`. A handler that ends the program by some other signal than these two leaves none.
+
+Profiles hold function names, file paths and the script path. They never hold arguments, environment values, query strings or the token.
+
 ## What it costs
+
+### PHP
 
 CPU time of the whole process, PHP 8.6 on an Apple Silicon laptop, fastest of 11 interleaved runs (`make bench`):
 
@@ -48,10 +94,30 @@ On Linux (thread-safe PHP 8.5 in a container on the same laptop), tracing cost a
 
 Tracing adds some 30 to 40 ns to a call on macOS and 70 to 95 ns on Linux. A function called a million times therefore looks slower than it is, while its count stays exact. Measure your own machine with `make bench`.
 
+### Node
+
+CPU time of the whole process in ms, Node 22.16 on an Apple M1 Max, fastest of 11 interleaved runs (`make bench`):
+
+| | No agent | Token set, not recording | Sampling | Sampling with counts |
+|---|---|---|---|---|
+| `fib(35)`, tiny calls | 118 | 140 (+19%) | 163 (+38%) | 431 (+266%) |
+| Building, sorting and rendering orders | 563 | 578 (+3%) | 657 (+17%) | 1177 (+109%) |
+
+The machine was loaded: between two series the sampling figure on the orders moved between +9% and +17%, so read differences under 10% as noise. Loading the agent adds some 15 to 40 ms to a process, and recording about as much again, which weighs most on short programs.
+
 ## Why trust the numbers
 
 - `make accuracy` runs random programs whose call counts are known in advance, and compares memory and time with PHP's own functions.
 - `make prove` checks the call-tree engine with the [CBMC](https://www.cprover.org/cbmc/) model checker, then breaks the engine in seven ways and requires each to be caught. Its bounds and assumptions are [written down](.claude/skills/verify-turbofire-engine/SKILL.md).
+
+The Node agent's tests (`make ts`) compare it with answers it did not compute:
+
+| Figure | Reference | Tolerance | Why |
+|---|---|---|---|
+| Calls | the program counting its own | exact | V8 counts every call |
+| Time of a function busy 800 ms without allocating | the program's clock | 10% | 1 ms samples, and a loaded machine |
+| Waiting 500 ms then working 100 ms | the same | the function shows under 150 ms | waiting is idle time |
+| Allocating 593 MB in small arrays | the size of V8's arrays, 848 bytes each | 15% | one sample every 32 KiB |
 
 ## Licence
 

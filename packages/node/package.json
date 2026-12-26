@@ -1,0 +1,13 @@
+{
+    "name": "@turbofire/node",
+    "version": "0.0.0",
+    "private": true,
+    "type": "module",
+    "exports": "./src/agent.js",
+    "scripts": {
+        "typecheck": "tsc -p tsconfig.json && tsc -p tests/tsconfig.json"
+    },
+    "devDependencies": {
+        "@types/node": "^22.13.0"
+    }
+}
