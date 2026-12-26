@@ -2,6 +2,7 @@
 
 - [turbofire run](run.md)
 - [turbofire report](report.md)
+- [turbofire open](open.md)
 - [Trace a script](trace-a-script.md)
 - [Profile a web request](profile-a-request.md)
 - [Record a Node script](record-a-node-script.md)

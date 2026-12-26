@@ -7,7 +7,8 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 - `packages/node` (`@turbofire/node`): the Node agent, plain JavaScript loaded with `node --import`, driving V8 through `node:inspector`. Node 22.13 or later, or 24.
 - `verification/`: proofs, accuracy, container journeys. `bench/`: overhead.
 - `packages/profile` (`@turbofire/profile`): checks a profile, derives its figures and compares two profiles, for every TypeScript tool. Node 22.13 or later, or 24; `make ts` runs its lint, types and tests.
-- `packages/cli` (`@turbofire/cli`): the `turbofire run` and `turbofire report` (`--compare` included) commands, run from source without a build. `make test-run` runs `run` against the real extension.
+- `packages/cli` (`@turbofire/cli`): the `turbofire run`, `turbofire report` (`--compare` included) and `turbofire open` commands, run from source without a build. `make test-run` runs `run` against the real extension.
+- `packages/web` (`@turbofire/web`): the Vue interface served by `open`, built to a git-ignored `dist/` (`npm run build`). The profile is read, analysed, compared, sorted and searched in a web worker. `make journey` drives it in Chromium on profiles made by the extension.
 
 ## Rules
 

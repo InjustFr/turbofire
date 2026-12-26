@@ -1,6 +1,6 @@
-import { compare, type FunctionChange, type Profile, type TimeChange } from '@turbofire/profile';
+import { compare, inflated, type FunctionChange, type Profile, type TimeChange } from '@turbofire/profile';
 import { code, comparisonMarkdown } from './markdown.ts';
-import { inflated, inflatedWarning, isoDate, load, order, unreadable, type Ranking } from './report.ts';
+import { inflatedWarning, isoDate, load, order, unreadable, type Ranking } from './report.ts';
 import { shorten, visible } from './text.ts';
 
 const RANKINGS: Record<Ranking, (entry: FunctionChange) => FunctionChange['calls'] | TimeChange> = {

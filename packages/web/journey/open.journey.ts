@@ -1,0 +1,167 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+
+const bin = join(import.meta.dirname, '../../../node_modules/.bin/turbofire');
+const folder = mkdtempSync(join(tmpdir(), 'turbofire-journey-'));
+const profiles = join(folder, 'profiles');
+
+const script = (rules: number) => `<?php
+function matches(int $rule, int $line): bool { for ($i = 0; $i < 20; $i++) { $rule = ($rule * 31 + $line) % 1000003; } return $rule < 0; }
+function priceFor(int $line): int { for ($rule = 0; $rule < ${rules}; $rule++) { matches($rule, $line); } return $line; }
+function show(): int { $total = 0; for ($line = 0; $line < 400; $line++) { $total += priceFor($line); } return $total; }
+show();
+`;
+
+function record(rules: number): string {
+    const path = join(folder, 'orders.php');
+    writeFileSync(path, script(rules));
+    writeFileSync(join(folder, 'php.ini'), `turbofire.output_dir=${profiles}\n`);
+    const { stderr } = spawnSync(bin, ['run', path], { encoding: 'utf8', env: { ...process.env, PHPRC: folder, PHP_INI_SCAN_DIR: '' } });
+    const found = /^turbofire: profile: (.+)$/m.exec(stderr)?.[1];
+    if (found === undefined) throw new Error(stderr);
+    return found;
+}
+
+let server: ChildProcess;
+let address = '';
+let before = '';
+let after = '';
+let outside: string[] = [];
+let errors: string[] = [];
+
+test.beforeAll(async () => {
+    mkdirSync(profiles);
+    before = record(100);
+    after = record(50);
+    writeFileSync(join(profiles, 'broken.json'), '{"format":"turbofire/1","runtime":"php","mode":"trace",');
+    server = spawn(bin, ['open', before]);
+    address = await new Promise((done, failed) => {
+        let output = '';
+        server.stdout?.on('data', (data: Buffer) => {
+            output += data.toString();
+            const url = /open (http:\S+)/.exec(output)?.[1];
+            if (url !== undefined) done(url);
+        });
+        server.on('close', () => {
+            failed(new Error(output));
+        });
+    });
+});
+
+test.afterAll(() => {
+    server.kill('SIGINT');
+    rmSync(folder, { recursive: true, force: true });
+});
+
+test.beforeEach(({ page }) => {
+    outside = [];
+    errors = [];
+    const origin = new URL(address).origin;
+    page.context().on('request', (request) => {
+        if (!request.url().startsWith(origin) && !request.url().startsWith('data:')) outside.push(request.url());
+    });
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (message) => {
+        if (message.type() === 'error' && !message.text().includes('422')) errors.push(message.text());
+    });
+});
+
+test.afterEach(() => {
+    expect(outside).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+const headline = (page: Page) => page.getByRole('heading', { level: 1 });
+const firstRow = (page: Page) => page.locator('tbody tr').first();
+
+async function compared(page: Page): Promise<void> {
+    await expect(page.getByRole('row', { name: /^Calls/ })).toContainText('-20,000');
+    await expect(page.getByText('Neither profile dropped calls, so call count differences are exact.')).toBeVisible();
+}
+
+test('from the overview to the guilty function and a comparison', async ({ page }) => {
+    await page.goto(address);
+    await expect(headline(page)).toContainText('matches takes');
+    await expect(headline(page)).toContainText('40,000');
+    await expect(page.getByText('priceFor makes all of those calls.')).toBeVisible();
+    await expect(firstRow(page)).toBeInViewport();
+
+    await page.getByRole('region', { name: 'Slow path' }).getByRole('link', { name: 'matches' }).click();
+    await expect(headline(page)).toHaveText('matches');
+    await expect(page.locator('code')).toContainText('orders.php:2');
+    await page.goBack();
+
+    await page.getByRole('button', { name: 'Calls', exact: true }).click();
+    await expect(page.getByRole('columnheader', { name: 'Calls' })).toHaveAttribute('aria-sort', 'descending');
+    await expect(firstRow(page)).toContainText('40,000');
+    await page.reload();
+    await expect(page.getByRole('columnheader', { name: 'Calls' })).toHaveAttribute('aria-sort', 'descending');
+
+    await firstRow(page).getByRole('link').first().click();
+    const callers = page.locator('.detail__callers');
+    await expect(callers).toContainText('priceFor');
+    await expect(callers).toContainText('40,000');
+
+    await page.getByRole('link', { name: 'Compare' }).click();
+    await page.getByLabel('Before').selectOption(basename(before));
+    await page.getByLabel('After').selectOption(basename(after));
+    await compared(page);
+});
+
+async function press(page: Page, name: string, role: 'link' | 'button', within = 'body'): Promise<void> {
+    const wanted = page.locator(within).getByRole(role, { name, exact: true }).first();
+    await expect(wanted).toBeVisible();
+    for (let step = 0; step < 80; step++) {
+        if (await wanted.evaluate((element) => element === document.activeElement)) {
+            await page.keyboard.press('Enter');
+            return;
+        }
+        await page.keyboard.press('Tab');
+    }
+    throw new Error(`${name} cannot be reached with the keyboard`);
+}
+
+test('the same path with the keyboard only', async ({ page }) => {
+    await page.goto(address);
+    await expect(headline(page)).toContainText('matches takes');
+    await press(page, 'matches', 'link', '.route');
+    await expect(headline(page)).toHaveText('matches');
+    await press(page, 'Overview', 'link');
+    await press(page, 'Calls', 'button');
+    await expect(firstRow(page)).toContainText('40,000');
+    await press(page, 'matches', 'link', 'tbody');
+    await expect(page.locator('.detail__callers')).toContainText('priceFor');
+    await press(page, 'Compare', 'link');
+    for (const [label, path] of [
+        ['Before', before],
+        ['After', after],
+    ] as const) {
+        const select = page.getByLabel(label);
+        for (let step = 0; step < 40 && !(await select.evaluate((element) => element === document.activeElement)); step++) {
+            await page.keyboard.press('Tab');
+        }
+        await expect(select).toBeFocused();
+        await select.selectOption(basename(path));
+    }
+    await compared(page);
+});
+
+test('a broken file says why and leads back to the list', async ({ page }) => {
+    await page.goto(`${address.split('#')[0] ?? ''}#/overview?profile=broken.json`);
+    await expect(page.getByRole('alert')).toContainText('not valid JSON');
+    await page.getByRole('link', { name: 'Back to the list of profiles' }).click();
+    await expect(headline(page)).toHaveText('Recent profiles');
+});
+
+test.describe('in French', () => {
+    test.use({ locale: 'fr-FR' });
+
+    test('speaks French', async ({ page }) => {
+        await page.goto(address);
+        await expect(headline(page)).toContainText('matches prend');
+        await expect(page.getByRole('link', { name: 'Comparer' })).toBeVisible();
+    });
+});
