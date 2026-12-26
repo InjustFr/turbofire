@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 TOOLS = [["php", "-v"], ["node", "-v"], ["cbmc", "--version"], ["uname", "-mr"]]
+IMAGES = {"worker": "WORKER_IMAGE", "image": "BASE_IMAGE", "image-fpm": "FPM_IMAGE"}
 
 
 def output(command, **options):
@@ -20,7 +21,7 @@ def key(target, paths):
     listed = output(["git", "ls-files", "-co", "--exclude-standard", "--", "Makefile", "bin/once.py", *paths]).splitlines()
     files = sorted({path for path in listed if os.path.isfile(path)})
     hashes = output(["git", "hash-object", "--stdin-paths"], input="\n".join(files), check=True)
-    image = os.environ.get("WORKER_IMAGE", "")
+    image = os.environ.get(IMAGES.get(target, ""), "")
     tools = [output(tool) for tool in TOOLS] + [image, image and output(["docker", "image", "inspect", "-f", "{{.Id}}", image])]
     return hashlib.sha256(repr([target, files, hashes, tools]).encode()).hexdigest()
 
@@ -46,18 +47,19 @@ def once(target, paths, run):
 def self_test():
     ran = []
 
-    def ran_with(status, edit=None):
+    def ran_with(status, edit=None, target="t"):
         def run(target):
             ran.append(target)
             if edit:
                 Path("a/x").write_text(edit)
             return status
         before = len(ran)
-        assert once("t", ["a", ":!a/ignored"], run) in (0, status)
+        assert once(target, ["a", ":!a/ignored"], run) in (0, status)
         return len(ran) > before
 
     with tempfile.TemporaryDirectory() as folder, open(os.devnull, "w") as quiet:
-        here, stdout, makeflags = os.getcwd(), sys.stdout, os.environ.pop("MAKEFLAGS", None)
+        here, stdout, environment = os.getcwd(), sys.stdout, dict(os.environ)
+        os.environ.pop("MAKEFLAGS", None)
         os.chdir(folder)
         sys.stdout = quiet
         try:
@@ -86,12 +88,22 @@ def self_test():
             assert ran_with(0) is False
             Path("a/x").write_text("2")
             assert ran_with(0, edit="3") and ran_with(0)
+            Path("docker").write_text("#!/bin/sh\ncat id\n")
+            Path("docker").chmod(0o755)
+            os.environ["PATH"] = folder + os.pathsep + os.environ["PATH"]
+            for target, variable in IMAGES.items():
+                os.environ[variable] = "one"
+                Path("id").write_text("1")
+                assert ran_with(0, target=target) and not ran_with(0, target=target)
+                os.environ[variable] = "two"
+                assert ran_with(0, target=target)
+                Path("id").write_text("2")
+                assert ran_with(0, target=target) and not ran_with(0, target=target)
         finally:
             sys.stdout = stdout
             os.chdir(here)
-            os.environ.pop("MAKEFLAGS", None)
-            if makeflags is not None:
-                os.environ["MAKEFLAGS"] = makeflags
+            os.environ.clear()
+            os.environ.update(environment)
 
 
 if __name__ == "__main__":

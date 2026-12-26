@@ -79,7 +79,7 @@ Profiles hold function names, file paths and the script path. They never hold ar
 
 ## In Docker
 
-Profile a page of an app that runs in Docker. You need nothing from Turbofire on your machine: your Dockerfile downloads the sources of the extension and builds them. This works on the official `php` images (NTS and ZTS, Debian and Alpine) and on FrankenPHP, for PHP 8.3 to 8.6.
+Profile a page of an app that runs in Docker. You need nothing from Turbofire on your machine: your Dockerfile downloads the sources of the extension and builds them. This works on the official `php` images (`cli`, `zts` and `php:*-fpm`, Debian and Alpine) and on FrankenPHP, for PHP 8.3 to 8.6.
 
 Add these lines at the end of your Dockerfile, with the `ARG` line at the very top, above your first `FROM`, and set `PHP` to your base image:
 
@@ -132,7 +132,27 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 The two `XDG` variables let FrankenPHP keep its certificates in a folder your user can write: without them it stops at startup.
 
-Request a page with the token, in the header `X-Turbofire`:
+With an official `php:*-fpm` image, behind your web server:
+
+```sh turbofire-run-fpm
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e TURBOFIRE_TOKEN=change-me \
+  -v "$PWD/profiles:/tmp/turbofire" \
+  -v "$PWD:/app" -w /app \
+  -p 127.0.0.1:9000:9000 \
+  my-app-dev
+```
+
+Keep `127.0.0.1` in `-p`: whoever reaches port 9000 can run PHP code.
+
+What to set with `php-fpm`:
+
+- Run the container as your user. Otherwise the image runs its workers as `www-data`, which cannot write in your folder, or writes profiles you cannot read.
+- Mount your app at the path your web server sends to PHP-FPM.
+- `clear_env` changes nothing: the token is read when PHP-FPM starts, so a new token needs a restart.
+- nginx and Apache pass the `X-Turbofire` header on their own.
+
+Request a page with the token, in the header `X-Turbofire` (with `php-fpm`, through your web server):
 
 ```sh
 curl -H 'X-Turbofire: change-me' http://localhost:8000/
@@ -141,9 +161,9 @@ curl -k -H 'X-Turbofire: change-me' https://localhost:8443/
 
 The profile is a JSON file in `profiles/`, in your project. Add `profiles/` to `.gitignore` and to `.dockerignore`. Without `TURBOFIRE_TOKEN`, or with an empty one, nothing is recorded.
 
-In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`.
+In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`. With `php-fpm`, publish no port: the web server reaches the service by its name, as in `app:9000`.
 
-The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user.
+The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user. This does not work with `php-fpm`, which does not run its workers as root.
 
 If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
 
