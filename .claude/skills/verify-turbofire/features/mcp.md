@@ -23,7 +23,7 @@ Record two runs first (see `run.md`), then send one JSON message per line. Keep 
 
 ## Driving it with a real assistant
 
-Do not change your own MCP configuration: write the README's JSON block, with the path of this clone, to `var/evidence/mcp.json`, and start `claude --mcp-config var/evidence/mcp.json --strict-mcp-config`. Trace `bench/workloads/orders.php`, ask "why is this script slow?" and check that the assistant goes from the list to a function and its callers without being told which tool to use, and repeats estimates as estimates.
+Do not change your own MCP configuration: write the README's JSON block, with the path of this clone, to `var/evidence/mcp.json`, and start `claude --mcp-config var/evidence/mcp.json --strict-mcp-config`. Trace `bench/workloads/orders.php`, ask "why is the script orders.php slow? Follow the callers of the hottest function up to the script, to the line of code." and check that the assistant goes from the list to a function and its callers without being told which tool to use, and repeats estimates as estimates.
 
 ## Gotchas
 

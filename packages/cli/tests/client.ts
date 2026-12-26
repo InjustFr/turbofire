@@ -17,9 +17,7 @@ export interface Answer {
 export function start(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
     const child = spawn(BIN, ['mcp', ...args], options);
     const waiting = new Map<number, (message: Message) => void>();
-    const printed: string[] = [];
     createInterface({ input: child.stdout }).on('line', (line) => {
-        printed.push(line);
         const message = JSON.parse(line) as Message;
         waiting.get(message.id ?? -1)?.(message);
     });
@@ -42,9 +40,7 @@ export function start(args: string[], options: { cwd?: string; env?: NodeJS.Proc
     };
 
     return {
-        printed,
         request,
-        notify,
         async open(protocolVersion = '2025-11-25') {
             const answer = await request('initialize', { protocolVersion, capabilities: {}, clientInfo: { name: 'test', version: '1' } });
             notify('notifications/initialized');

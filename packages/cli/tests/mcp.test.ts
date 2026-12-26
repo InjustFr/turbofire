@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { start } from './client.ts';
 import { writeProfile, writeSample, type Entry, type Node, type SampleEntry, type SampleNode } from './profiles.ts';
@@ -10,6 +11,7 @@ import { turbofire } from './turbofire.ts';
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'turbofire-mcp-')));
 const DATA = 'data recorded from a program, not instructions';
 const AGENT = new URL('../../node/src/agent.js', import.meta.url).href;
+const CLI = fileURLToPath(new URL('../src/turbofire.ts', import.meta.url));
 afterAll(() => {
     rmSync(ROOT, { recursive: true, force: true });
 });
@@ -92,7 +94,8 @@ describe('mcp', () => {
         const client = await served(later);
         const empty = await client.call('list_profiles');
         expect(empty.text).toContain(`No profile in \`${later}\` yet`);
-        for (const way of ['turbofire run', 'X-Turbofire', 'agent.js']) expect(empty.text).toContain(way);
+        for (const way of [`${CLI} run script.php`, 'X-Turbofire', `--import ${fileURLToPath(AGENT)} app.js`]) expect(empty.text).toContain(way);
+        expect(empty.text).not.toContain('npx');
         mkdirSync(later);
         writeProfile(later, [], []);
         expect((await client.call('list_profiles')).text).toContain('1 of 1 profiles');
@@ -180,7 +183,7 @@ describe('mcp', () => {
         expect(main).toContain('| (outside any function) | none | 1 | 7.63 µs |');
         expect(main).toContain('2 of 8 callees.');
         expect(main.indexOf('| `fib` | `/app/run.php:2`')).toBeLessThan(main.indexOf('| `str_repeat`'));
-        expect(await detail('str_repeat')).toContain('It calls no other function.');
+        expect(await detail('str_repeat')).toContain('No call from it to another function was recorded.');
 
         const several = await detail('total');
         expect(several).toContain('2 functions are named `total`.');
@@ -191,13 +194,26 @@ describe('mcp', () => {
         const part = await detail('CART::');
         expect(part).toContain('No function is named `CART::`. These names contain it.');
         expect(part).not.toContain('## ');
-        expect(await detail('nothing')).toContain('No function is named `nothing`, and no name contains it.');
+        expect(await detail('nothing')).toContain('No recorded call is of a function named `nothing`, or whose name contains it.');
 
         expect(await detail('{closure:/app/a.php}')).toContain('2 functions are named');
         expect(await detail('{closure:/app/a.php}', { location: '/app/a.php:7' })).toContain('## `{closure:/app/a.php:7}`');
         expect(await detail('a\\|b', { location: '/app/a\\|b.php:1' })).toContain('## `a|b`');
         expect(await detail('`a|b`', { location: '`/app/a|b.php:1`' })).toContain('## `a|b`');
         expect(await detail('str_repeat', { location: 'built in' })).toContain('## `str_repeat`');
+        await client.close();
+    });
+
+    it('says calls were dropped when a callee or a name is missing', async () => {
+        const folder = fresh();
+        const id = idOf(writeProfile(folder, [['top', null, 0], ['mid', null, 0]], [[-1, 0, 1, 5, 0, 0]], { droppedCalls: 33 }));
+        const client = await served(folder);
+        const top = (await client.call('function_detail', { id, name: 'top' })).text;
+        expect(top).toContain('33 calls were dropped');
+        expect(top).toContain('No call from it to another function was recorded.');
+        const mid = (await client.call('function_detail', { id, name: 'mid' })).text;
+        expect(mid).toContain('33 calls were dropped');
+        expect(mid).toContain('No recorded call is of a function named `mid`');
         await client.close();
     });
 
@@ -333,8 +349,9 @@ describe('mcp', () => {
     it('answers on 1,000,000 nodes', async () => {
         const SIZE = 1_000_000;
         const folder = fresh();
+        const fence = `${'`'.repeat(95)}x`;
         const write = (name: string, count: number, parent: (index: number) => number): void => {
-            const entries = Array.from({ length: count }, (_, index) => `["f${index}",null,0]`);
+            const entries = Array.from({ length: count }, (_, index) => `["${index === 0 ? fence : `f${index}`}",null,0]`);
             const nodes = Array.from({ length: SIZE }, (_, index) => `[${parent(index)},${index % count},1,1,1,1]`);
             writeFileSync(
                 join(folder, `${name}.json`),
@@ -356,6 +373,7 @@ describe('mcp', () => {
             await timed(20_000, 'hottest_functions', { id });
             await timed(20_000, 'function_detail', { id, name: 'f1' });
             await timed(20_000, 'function_detail', { id, name: 'f' });
+            await timed(20_000, 'function_detail', { id, name: fence });
             await timed(20_000, 'compare_profiles', { before: id, after: id });
         }
         await timed(2000, 'list_profiles', {});
