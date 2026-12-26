@@ -5,31 +5,31 @@ primary_target: "index.html"
 related_targets: []
 ---
 
-Scope: the Turbofire web interface, first the overview, function table and function detail; then comparison, call graph and flame graph. Mode: operate.
+Scope: the Turbofire web interface: list, overview, functions, function detail, call graph, flame graph, comparison. Mode: operate.
 
-Audience: developers new to profiling, with one slow request open next to their editor. Job: reach the guilty function and the code that calls it. Approved sketch: `docs/design/transit.html` (invented data). Rules: `docs/guides/frontend.md`.
+Audience: developers new to profiling, with one slow request open next to their editor. Job: reach the guilty function and the code that calls it. Approved sketch: `docs/design/overview.html` (invented data). Rules: `docs/guides/frontend.md`. It replaces a first design, which users found unclear.
 
 ## Direction contract
 
-THESIS: the slow path through your code is one coloured line you follow to its last stop. Refuses the row of figure tiles and the dark dashboard.
+THESIS: the profiler layout developers already know, played straight: navigation on the left, key figures, flame graph, table of functions. The craft bar is Blackfire and qcachegrind, easier to read.
 
-OWN-WORLD: white ground, deep navy header and text (#12305e), one red line (#e4002b) for the slow path, green and yellow for branches and selection. Overpass, self-hosted, tabular figures. Thick round route lines, white stations with a heavy ring. Standard tabs, inputs and tables around them.
+OWN-WORLD: light slate ground (#f8fafc), white panels with a thin border, slate text (#0f172a), blue (#2563eb) for navigation, links and selection, orange for time in the flame graph, strong orange (#f97316) for the slowest function only. Inter, self-hosted, tabular figures.
 
-STORY: read one plain sentence that names the cause; follow the red line from the request to the function; sort the table by calls, time per call, self or total time; open a function to see who calls it, how often, and where the code is.
+STORY: read the four figures and one plain sentence that names the slowest function; see it in the flame graph; read the calls down from the entry script; open a function to see who calls it, how often, and where the code is.
 
-FIRST VIEWPORT: navy header with the name, the tabs that exist, and the profile being read. Below, the sentence at the largest size, one line of context, then the route across the full width, then the function table with its first rows visible.
+FIRST VIEWPORT: navigation on the left; the request as the title, the sentence under it; total time, peak memory, function calls and slowest function; the flame graph from the entry script down; the function table with its first rows visible.
 
-SIGNATURE: the route. A line is as thick as the time that goes through it, on a scale stated for screen readers and never by colour alone. Each station gives name, total time and calls, and opens the function. Only the slow path and its main branches are drawn; the rest is counted in words and listed in the table. Choosing a function redraws the route to it; the line moves once, not at all under reduced motion.
+ORDER: call order everywhere, from the first call to the last.
 
-FORM: transit network map, third of the ordered list, seed:f4aacb573d138ebd
+FORM: the category standard, chosen by the user over three other directions, seed:f4aacb573d138ebd
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
 
 ## Decided for what the sketch does not show
 
-- The sentence states facts only: share of the time, number of calls, main caller. "Each call is fast" is said only when the time per call is small and the count is high; a rule in `domain/` decides, with tests. When no function stands out, it says so.
+- The sentence states facts only: share of the time, number of calls, main caller. "Each call is fast" is said only when the time per call is small and the count is high; a rule in `domain/` decides, with tests. When no function stands out, it says so. The garbage collector and idle time are never named as the cause.
+- The slowest function is marked in the figures, the flame graph and the table, in words or shape as well as colour. Its figure opens it, since call order can put its row far down.
 - Traced PHP times carry the profiler's own cost: the interface says it when a very high count inflates them. Sampled profiles say "estimated", and an unknown caller count stays blank with its reason.
-- Long names keep their last part and never overlap; the full name is one hover or focus away and can be copied.
-- Below 48rem the route runs top to bottom and the table keeps function, calls and self time first.
-- A deep path folds its middle stations into one that says how many it holds and opens them.
-- Never show a tab for a view that does not exist yet.
+- Long names break or shorten only at `/`, `\` and `::`; the full name is one hover or focus away and can be copied.
+- Below 48rem the navigation becomes a row on top, the figures two by two, and the table keeps function, calls and self time first.
+- Never show an entry for a view that does not exist yet.

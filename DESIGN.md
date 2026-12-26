@@ -1,6 +1,6 @@
 # Design
 
-The web interface follows the transit map of [docs/design/transit.html](docs/design/transit.html) and its [contract](packages/web/.impeccable/surfaces/index-html.md). Rules for the code: [docs/guides/frontend.md](docs/guides/frontend.md).
+The approved design is [docs/design/overview.html](docs/design/overview.html), with its [contract](packages/web/.impeccable/surfaces/index-html.md). The interface still shows the first design, described below, until issue #33 is done. Rules for the code: [docs/guides/frontend.md](docs/guides/frontend.md).
 
 ## Tokens
 
