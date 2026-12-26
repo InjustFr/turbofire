@@ -269,6 +269,7 @@ static bool tf_entering(const zend_execute_data *frame)
 		}
 	}
 	for (const zend_op *op = frame->opline; op <= loop_end; op++) {
+		if (op->opcode == ZEND_JMP || op->opcode == ZEND_JMPZ || op->opcode == ZEND_JMPNZ || op->opcode == ZEND_JMPZ_EX || op->opcode == ZEND_JMPNZ_EX) break;
 		if ((op->result_type == IS_CV && EX_VAR_TO_NUM(op->result.var) >= code->num_args)
 			|| (op->opcode == ZEND_ASSIGN && op->op1_type == IS_CV && EX_VAR_TO_NUM(op->op1.var) >= code->num_args)) {
 			return true;

@@ -25,6 +25,9 @@ $all = under($p, 'caller');
 $inside = under($p, 'dowhile') + under($p, 'forever') + under($p, 'withArgument');
 check('a function that starts with its loop is charged', under($p, 'dowhile') > 3 && under($p, 'forever') > 3 && under($p, 'withArgument') > 3 && $inside > 0.9 * $all, paths($p));
 
+$p = sample('function scan(int $n) { do { if ($n < 0) { $msg = "negative"; } $n = $n + 1 - 1 + 1 - 1 + 1 - 1 + 1 - 1 + 1 - 1 + 1 - 1 + 1 - 1 + 1 - 1 - 1; } while ($n > 0); } function caller() { scan(8_000_000); } caller();');
+check('so is one whose loop only assigns under a condition', under($p, 'scan') > 3 && under($p, 'scan') > 0.9 * under($p, 'caller'), paths($p));
+
 $p = sample('function inFiber() { spin(150); Fiber::suspend(); spin(150); } function between() { spin(200); } function driver() { $f = new Fiber("inFiber"); $f->start(); between(); $f->resume(); } driver();');
 check('a fiber is charged under what started or resumed it', under($p, 'driver>Fiber::start>inFiber') > 100 && under($p, 'driver>Fiber::resume>inFiber') > 100 && under($p, 'driver>between') > 140 && under($p, 'inFiber>between') == 0 && !preg_grep('/>main/', array_keys(paths($p))), paths($p));
 
@@ -36,5 +39,6 @@ ok a long built-in call is charged to it, or to its caller on 8.3
 ok a function called after a long copy is not charged for it
 ok nor is one that starts with its loop
 ok a function that starts with its loop is charged
+ok so is one whose loop only assigns under a condition
 ok a fiber is charged under what started or resumed it
 ok a function left by an exception gets no later time
