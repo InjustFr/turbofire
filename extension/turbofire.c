@@ -46,6 +46,7 @@ ZEND_BEGIN_MODULE_GLOBALS(turbofire)
 	tf_stack main_stack;
 	HashTable fiber_stacks;
 	tf_sample started;
+	zend_string *label;
 ZEND_END_MODULE_GLOBALS(turbofire)
 
 ZEND_DECLARE_MODULE_GLOBALS(turbofire)
@@ -228,6 +229,35 @@ static bool tf_requested(void)
 	return allowed;
 }
 
+static zend_string *tf_request_label(void)
+{
+	const char *method = SG(request_info).request_method;
+	if (!method) {
+		return NULL;
+	}
+	zend_is_auto_global_str(ZEND_STRL("_SERVER"));
+	zval *server = &PG(http_globals)[TRACK_VARS_SERVER];
+	zval *asked = Z_TYPE_P(server) == IS_ARRAY ? zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("REQUEST_URI")) : NULL;
+	const char *uri = asked && Z_TYPE_P(asked) == IS_STRING && Z_STRLEN_P(asked) ? Z_STRVAL_P(asked) : SG(request_info).request_uri;
+	if (!uri) {
+		return NULL;
+	}
+	size_t scheme = strcspn(uri, ":/?");
+	if (strncmp(uri + scheme, "://", 3) == 0) {
+		uri += scheme + 3;
+		uri += strcspn(uri, "/?");
+		if (*uri != '/') {
+			uri = "/";
+		}
+	}
+	smart_str label = {0};
+	smart_str_appends_ex(&label, method, 1);
+	smart_str_appendc_ex(&label, ' ', 1);
+	smart_str_appendl_ex(&label, uri, strcspn(uri, "?"), 1);
+	smart_str_0(&label);
+	return label.s;
+}
+
 static void tf_json_string(smart_str *out, const char *value, size_t length)
 {
 	zval text;
@@ -266,14 +296,8 @@ static void tf_json_function(smart_str *out, const tf_function *function)
 
 static void tf_json_label(smart_str *out)
 {
-	if (SG(request_info).request_method && SG(request_info).request_uri) {
-		smart_str label = {0};
-		smart_str_appends(&label, SG(request_info).request_method);
-		smart_str_appendc(&label, ' ');
-		smart_str_appendl(&label, SG(request_info).request_uri, strcspn(SG(request_info).request_uri, "?"));
-		smart_str_0(&label);
-		tf_json_string(out, ZSTR_VAL(label.s), ZSTR_LEN(label.s));
-		smart_str_free(&label);
+	if (TF(label)) {
+		tf_json_string(out, ZSTR_VAL(TF(label)), ZSTR_LEN(TF(label)));
 		return;
 	}
 	const char *script = SG(request_info).path_translated ? SG(request_info).path_translated : "php";
@@ -384,6 +408,7 @@ static void tf_start(void)
 {
 	zend_hash_init(&TF(function_index), 1024, NULL, NULL, 1);
 	zend_hash_init(&TF(fiber_stacks), 8, NULL, tf_stack_free, 1);
+	TF(label) = tf_request_label();
 	TF(started) = tf_measure(TF_GLOBALS());
 	tf_tree_start(&TF(tree), &TF(main_stack), 4096, (uint32_t) MAX(1, MIN(TF(max_nodes), UINT32_MAX - 1)), TF(started));
 	TF(active) = true;
@@ -394,6 +419,10 @@ static void tf_finish(void)
 	tf_tree_charge(&TF(tree), tf_measure(TF_GLOBALS()));
 	TF(active) = false;
 	tf_report();
+	if (TF(label)) {
+		zend_string_release_ex(TF(label), 1);
+		TF(label) = NULL;
+	}
 	for (uint32_t i = 0; i < TF(function_count); i++) {
 		tf_function *f = &TF(functions)[i];
 		if (f->name) zend_string_release(f->name);
