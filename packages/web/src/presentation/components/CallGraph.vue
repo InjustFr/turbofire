@@ -237,7 +237,7 @@ function reveal(): void {
     const box = element(markedIndex.value);
     if (!box) return;
     if (box.offsetLeft + box.offsetWidth > view.clientWidth) view.scrollLeft = box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2;
-    view.scrollTop = box.offsetTop + box.offsetHeight + APART * 16 - view.clientHeight;
+    if (box.offsetTop + box.offsetHeight > view.clientHeight) view.scrollTop = box.offsetTop + box.offsetHeight + APART * 16 - view.clientHeight;
 }
 
 function focus(index: number): void {
