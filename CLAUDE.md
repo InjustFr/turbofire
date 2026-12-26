@@ -16,7 +16,7 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 - Do not present sampled or estimated figures as exact.
 - PHP 8.3 to 8.6, NTS and ZTS, FrankenPHP workers included.
 - The interface follows [docs/guides/frontend.md](docs/guides/frontend.md).
-- One branch and one pull request per feature, conventional title, `make qa` first.
+- One branch and one pull request per feature, conventional title, `make qa` first. It skips a step that already passed on the same files with the same tools, in any worktree (`bin/once.py`, kept in `.git/turbofire-passed`; delete that folder to run everything). A step that starts reading other files adds them to its line in the Makefile.
 
 ## Profile format `turbofire/1`
 
