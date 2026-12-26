@@ -260,12 +260,12 @@ describe('report --compare', () => {
             profile([['tiny', file, 1]], [[-1, 0, calls, 1000, 0, 0]], header);
         const { warnings, notes } = json([
             tiny('/here/a.php', { droppedCalls: 4, label: 'GET /a' }),
-            tiny('/there/a.php', { droppedCalls: 2, label: 'GET /b', runtimeVersion: '8.4.0' }),
+            tiny('/there/a.php', { droppedCalls: 2, label: 'GET /a|b', runtimeVersion: '8.4.0' }),
         ]);
         expect(warnings).toEqual([
             expect.stringContaining('The before profile dropped 4 calls (limit turbofire.max_nodes), so the counts are incomplete'),
             expect.stringContaining('The after profile dropped 2 calls'),
-            expect.stringContaining('`GET /a` before, `GET /b` after'),
+            expect.stringContaining('`GET /a` before, `GET /a|b` after'),
             expect.stringContaining('`8.6.1` before, `8.4.0` after'),
             expect.stringContaining('the paths probably differ'),
             expect.stringContaining('very frequent functions, so their real share is lower: `tiny`'),

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning --max-old-space-size=8192 --max-semi-space-size=128
-import { parseArgs } from 'node:util';
+import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { reportComparison } from './compare.ts';
 import { report } from './report.ts';
 import { run } from './run.ts';
@@ -13,6 +13,7 @@ const USAGE = `Usage:
                                       print what changed between two profiles
       --json                          print it as JSON
       --limit <n>                     lines in each ranking (default 10)
+  turbofire mcp [folder]              serve the profiles of a folder to an AI assistant (MCP over stdio)
   turbofire --help
 `;
 
@@ -33,7 +34,12 @@ function runCommand(args: string[]): Promise<number> | number {
 }
 
 function reportCommand(args: string[]): number {
-    const { values, positionals } = parse(args);
+    const { values, positionals } = parse(args, {
+        compare: { type: 'boolean' },
+        json: { type: 'boolean' },
+        limit: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+    });
     if (values.help === true) return help();
     const comparing = values.compare === true;
     const [path, second] = positionals;
@@ -49,27 +55,28 @@ function reportCommand(args: string[]): number {
     return comparing ? reportComparison(path, second as string, Number(limit), json) : report(path, Number(limit), json);
 }
 
-function parse(args: string[]) {
+function parse<T extends ParseArgsOptionsConfig>(args: string[], options: T) {
     try {
-        return parseArgs({
-            args,
-            allowPositionals: true,
-            options: {
-                compare: { type: 'boolean' },
-                json: { type: 'boolean' },
-                limit: { type: 'string' },
-                help: { type: 'boolean', short: 'h' },
-            },
-        });
+        return parseArgs({ args, allowPositionals: true, options });
     } catch (error) {
         throw new UsageError((error as Error).message.replaceAll('\n', ' '));
     }
+}
+
+async function mcpCommand(args: string[]): Promise<number> {
+    const { values, positionals } = parse(args, { help: { type: 'boolean', short: 'h' } });
+    if (values.help === true) return help();
+    const [folder, extra] = positionals;
+    if (extra !== undefined) throw new UsageError(`unexpected argument ${extra}`);
+    const { serve } = await import('./mcp.ts');
+    return serve(folder);
 }
 
 async function main([command, ...args]: string[]): Promise<number> {
     if (command === '--help' || command === '-h') return help();
     if (command === 'run') return runCommand(args);
     if (command === 'report') return reportCommand(args);
+    if (command === 'mcp') return mcpCommand(args);
     throw new UsageError(command === undefined ? 'no command' : `unknown command ${command}`);
 }
 

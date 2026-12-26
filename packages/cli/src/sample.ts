@@ -1,5 +1,5 @@
 import { analyze, type SampleCall, type SampleFunctionRow, type SampleProfile } from '@turbofire/profile';
-import { code, duration, identity, row, size } from './markdown.ts';
+import { code, duration, identity, location, size, table } from './markdown.ts';
 import { byFunction, origin, top } from './report.ts';
 import { shorten } from './text.ts';
 
@@ -30,24 +30,28 @@ function ties(a: SampleFunctionRow, b: SampleFunctionRow): number {
     );
 }
 
-function mainCaller(functions: SampleFunctionRow[], callers: SampleCall[], self: number): SampleLine['mainCaller'] {
+export function callersInOrder(functions: SampleFunctionRow[], callers: SampleCall[], self: number): SampleCall[] {
     const of = (call: SampleCall): SampleFunctionRow => functions[call.caller ?? -1] ?? ({ name: '', file: null, line: -1 } as SampleFunctionRow);
-    const main = callers
+    return callers
         .filter((call) => call.caller !== self)
         .sort(
             (a, b) =>
                 b.inclusive.estimatedTime - a.inclusive.estimatedTime ||
                 b.inclusive.estimatedMemory - a.inclusive.estimatedMemory ||
                 byFunction(of(a), of(b)),
-        )[0];
+        );
+}
+
+function mainCaller(functions: SampleFunctionRow[], callers: SampleCall[], self: number): SampleLine['mainCaller'] {
+    const [main] = callersInOrder(functions, callers, self);
     if (!main) return null;
     return {
-        name: main.caller === null ? null : shorten(of(main).name, 'ends'),
+        name: main.caller === null ? null : shorten((functions[main.caller] as SampleFunctionRow).name, 'ends'),
         estimatedInclusiveTimeNs: main.inclusive.estimatedTime,
     };
 }
 
-function lineOf(functions: SampleFunctionRow[], index: number): SampleLine {
+export function lineOf(functions: SampleFunctionRow[], index: number): SampleLine {
     const { name, file, line, calls, self, inclusive, callers } = functions[index] as SampleFunctionRow;
     return {
         name: shorten(name, 'ends'),
@@ -61,8 +65,7 @@ function lineOf(functions: SampleFunctionRow[], index: number): SampleLine {
     };
 }
 
-export function sampleFacts(profile: SampleProfile, limit: number) {
-    const { functions } = analyze(profile);
+export function sampleFacts(profile: SampleProfile, limit: number, functions = analyze(profile).functions) {
     const ranked = functions.filter((entry) => !isGarbageCollection(entry));
     const garbage = functions.find(isGarbageCollection)?.self.estimatedTime ?? 0;
     const rank = (figure: (entry: SampleFunctionRow) => number): SampleLine[] =>
@@ -116,19 +119,19 @@ const TITLES: Record<keyof SampleFacts['rankings'], string> = {
     calls: 'Most called',
 };
 
-const COLUMNS = ['Function', 'Calls', 'Self', 'Inclusive', 'Allocated memory', 'Location', 'Main caller'];
+export const COLUMNS = ['Function', 'Calls', 'Self', 'Inclusive', 'Allocated memory', 'Location', 'Main caller'];
 
-const time = (ns: number): string => `~${duration(ns)}`;
+export const time = (ns: number): string => `~${duration(ns)}`;
 const memory = (bytes: number): string => `~${size(bytes)}`;
 
-function cells({ name, file, line, calls, mainCaller: main, ...figures }: SampleLine): (string | number)[] {
+export function cells({ name, file, line, calls, mainCaller: main, ...figures }: SampleLine): (string | number)[] {
     return [
         code(name),
         calls ?? 'not counted',
         time(figures.estimatedSelfTimeNs),
         time(figures.estimatedInclusiveTimeNs),
         memory(figures.estimatedSelfMemoryBytes),
-        file === null ? 'built in' : code(`${file}:${line}`),
+        location(file, line),
         main ? `${main.name === null ? '(outside any function)' : code(main.name)} ${time(main.estimatedInclusiveTimeNs)}` : '',
     ];
 }
@@ -147,8 +150,7 @@ export function sampleMarkdown(facts: SampleFacts): string {
     if (selfTime.length + inclusiveTime.length + allocated.length === 0) parts.push('No sample landed in a function.');
     for (const [name, lines] of Object.entries(facts.rankings) as [keyof typeof TITLES, SampleLine[] | null][]) {
         if (lines === null || lines.length === 0) continue;
-        const table = [row(COLUMNS), row(COLUMNS.map(() => '---')), ...lines.map((line) => row(cells(line)))];
-        parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table.join('\n'));
+        parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table(COLUMNS, lines.map(cells)));
     }
     return `${parts.join('\n\n')}\n`;
 }

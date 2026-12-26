@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, type Stats } from 'node:fs';
 import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type Profile, type ProfileFunction, type TraceProfile } from '@turbofire/profile';
 import { code, markdown } from './markdown.ts';
 import { sampleFacts, sampleMarkdown } from './sample.ts';
@@ -36,15 +36,15 @@ export function order<T extends string | number>(a: T, b: T): number {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function mainCaller(callers: Call[], self: number): Call | undefined {
+export function callersInOrder(callers: Call[], self: number): Call[] {
     return callers
         .filter((call) => call.caller !== self)
-        .sort((a, b) => b.calls - a.calls || b.inclusive.time - a.inclusive.time || order(a.caller ?? -1, b.caller ?? -1))[0];
+        .sort((a, b) => b.calls - a.calls || b.inclusive.time - a.inclusive.time || order(a.caller ?? -1, b.caller ?? -1));
 }
 
-function lineOf(functions: FunctionRow[], index: number): Line {
+export function lineOf(functions: FunctionRow[], index: number): Line {
     const row = functions[index] as FunctionRow;
-    const main = mainCaller(row.callers, index);
+    const [main] = callersInOrder(row.callers, index);
     const caller = main?.caller ?? null;
     return {
         name: shorten(row.name, 'ends'),
@@ -69,9 +69,31 @@ export function inflatedWarning(names: string[]): string {
     return `Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: ${names.map(code).join(', ')}.`;
 }
 
-function isoDate(createdAt: number): string {
+export function isoDate(createdAt: number): string {
     const date = new Date(createdAt);
     return Number.isNaN(date.getTime()) ? 'unknown' : date.toISOString();
+}
+
+function total(functions: FunctionRow[]): number {
+    return functions.reduce((sum, row) => sum + row.calls, 0);
+}
+
+export function inflationWarnings(functions: FunctionRow[], time: number, shown: FunctionRow[]): string[] {
+    const warnings: string[] = [];
+    if (inflated(total(functions), time)) {
+        warnings.push('The calls of this profile are so many and so short that tracing inflates its total time: the real time is lower.');
+    }
+    const names = shown.filter((row) => inflated(row.calls, row.self.time)).map((row) => shorten(row.name, 'ends'));
+    if (names.length > 0) warnings.push(inflatedWarning(names));
+    return warnings;
+}
+
+export function countsNote(droppedCalls: number): string {
+    const counts =
+        droppedCalls > 0
+            ? `${droppedCalls} calls were dropped (limit turbofire.max_nodes), so the call counts are incomplete.`
+            : 'Call counts are exact.';
+    return `${counts} Times come from tracing, which adds a small cost to each call.`;
 }
 
 export function byFunction(a: ProfileFunction, b: ProfileFunction): number {
@@ -106,54 +128,49 @@ export function facts(profile: TraceProfile, limit: number) {
             return lineOf(functions, index);
         });
     const rankings = Object.fromEntries(Object.entries(RANKINGS).map(([name, figure]) => [name, rank(figure)])) as Record<Ranking, Line[]>;
-    const calls = functions.reduce((total, row) => total + row.calls, 0);
-
-    const warnings: string[] = [];
-    if (inflated(calls, profile.time)) {
-        warnings.push('The calls of this profile are so many and so short that tracing inflates its total time: the real time is lower.');
-    }
-    const names = [...listed]
-        .map((index) => functions[index] as FunctionRow)
-        .filter((row) => inflated(row.calls, row.self.time))
-        .map((row) => shorten(row.name, 'ends'));
-    if (names.length > 0) {
-        warnings.push(inflatedWarning(names));
-    }
-    const counts =
-        profile.droppedCalls > 0
-            ? `${profile.droppedCalls} calls were dropped (limit turbofire.max_nodes), so the call counts are incomplete.`
-            : 'Call counts are exact.';
+    const warnings = inflationWarnings(
+        functions,
+        profile.time,
+        [...listed].map((index) => functions[index] as FunctionRow),
+    );
 
     return {
         ...origin(profile),
         timeNs: profile.time,
         peakMemoryBytes: profile.peakMemory,
-        calls,
+        calls: total(functions),
         functionCount: functions.length,
         droppedCalls: profile.droppedCalls,
-        note: `${counts} Times come from tracing, which adds a small cost to each call.`,
+        note: countsNote(profile.droppedCalls),
         warnings,
         rankings,
     };
 }
 
-export function load(path: string): Profile {
-    const stats = statSync(path);
+export function checkFile(stats: Stats): void {
     if (stats.isDirectory()) throw new ProfileError('it is a folder');
     if (!stats.isFile()) throw new ProfileError('it is not a file');
     if (stats.size > LARGEST_FILE) throw new ProfileError('the file is too large to load (over 128 MB)');
+}
+
+export function load(path: string): Profile {
+    checkFile(statSync(path));
     return readProfile(readFileSync(path, 'utf8'));
 }
 
-const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
+const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', ELOOP: 'no such file', EACCES: 'permission denied' };
+
+export function reason(error: unknown): string {
+    const { code, message } = error as NodeJS.ErrnoException;
+    return REASONS[code ?? ''] ?? code ?? message;
+}
 
 export function unreadable(path: string, error: unknown): number {
-    const { code, message } = error as NodeJS.ErrnoException;
-    process.stderr.write(`turbofire: cannot read ${visible(path)}: ${visible(REASONS[code ?? ''] ?? code ?? message)}\n`);
+    process.stderr.write(`turbofire: cannot read ${visible(path)}: ${visible(reason(error))}\n`);
     return 1;
 }
 
-function rendered(profile: Profile, limit: number, json: boolean): string {
+export function rendered(profile: Profile, limit: number, json: boolean): string {
     if (profile.mode === 'sample') {
         const summary = sampleFacts(profile, limit);
         return json ? `${JSON.stringify(summary)}\n` : sampleMarkdown(summary);

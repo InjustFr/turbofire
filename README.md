@@ -2,7 +2,7 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands, comparing two PHP profiles included, work from a clone of this repository. The web interface and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands, comparing two PHP profiles included, and the [MCP server for AI assistants](#ai-assistants) work from a clone of this repository. The web interface is [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
@@ -191,6 +191,42 @@ What a Node profile is and is not:
 - While recording, `SIGINT` and `SIGTERM` still leave a profile when the program has no handler of its own. Node delivers them between two turns of the event loop, so a program stuck in a loop then needs `SIGKILL`. A handler that ends the program by some other signal than these two leaves none.
 
 Profiles hold function names, file paths and the script path. They never hold arguments, environment values, query strings or the token.
+
+## AI assistants
+
+`turbofire mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio: an assistant reads your profiles by itself, finds why a request is slow, follows the callers to the line where each function is declared, and checks what a change did. It only reads, and only the profile folder.
+
+Run `npm ci` in your clone, then add it to Claude Code, for every project:
+
+```sh
+claude mcp add --scope user turbofire -- /path/to/turbofire/packages/cli/src/turbofire.ts mcp
+```
+
+For other assistants:
+
+```json
+{
+  "mcpServers": {
+    "turbofire": {
+      "command": "/path/to/turbofire/packages/cli/src/turbofire.ts",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Start that file itself, not `node` with it: its first line gives Node the memory a very large profile needs.
+
+| Tool | What it answers |
+|---|---|
+| `list_profiles` | the recent profiles: id, label, date, runtime, mode, total time |
+| `hottest_functions` | the `report` of one profile |
+| `function_detail` | one function with its callers and callees |
+| `compare_profiles` | the `report --compare` of two PHP profiles |
+
+It reads the folder `turbofire run` writes to with the `php` of its PATH and your php.ini, or `/tmp/turbofire` without one. To read another folder, add its absolute path after `mcp` (in JSON, `"args": ["mcp", "/path/to/profiles"]`).
+
+The function names, file paths, labels and file names of your profiles are sent to the assistant, and so to its provider.
 
 ## In Docker
 
