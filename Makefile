@@ -9,9 +9,10 @@ BASE_IMAGE ?= php:8.5-cli
 FPM_IMAGE ?= php:8.5-fpm
 ONCE := python3 bin/once.py
 IMAGE_READS := extension README.md verification/image.sh verification/fastcgi.py
+DEMO_READS := demo extension packages package.json package-lock.json tsconfig.base.json Dockerfile .dockerignore verification/demo.sh
 SANDBOX := docker run --rm --network none --user 0 --entrypoint bash -v $(CURDIR)/extension:/source:ro -v $(CURDIR)/verification/docker:/verify:ro
 
-.PHONY: extension test-extension accuracy prove bench worker test-image image image-fpm rules ts test-run journey qa once-accuracy once-prove once-worker once-image once-image-fpm release
+.PHONY: extension test-extension accuracy prove bench worker test-image image image-fpm demo rules ts test-run journey qa once-accuracy once-prove once-worker once-image once-image-fpm once-demo release
 
 extension:
 	cd extension && { [ -f Makefile ] || { phpize && ./configure --enable-turbofire; }; } >/dev/null
@@ -44,6 +45,9 @@ image:
 image-fpm:
 	verification/image.sh $(FPM_IMAGE)
 
+demo:
+	verification/demo.sh
+
 rules:
 	python3 bin/rules.py
 	python3 bin/ci_plan.py --self-test
@@ -69,7 +73,7 @@ qa: rules test-run
 	+$(ONCE) ts . ':!extension' ':!verification' ':!bench' ':!docs' ':!.claude' ':!*.md'
 	+$(ONCE) test-extension extension
 	+$(ONCE) journey extension packages package.json package-lock.json tsconfig.base.json
-	$(MAKE) -j3 once-accuracy once-prove once-worker once-image once-image-fpm
+	$(MAKE) -j3 once-accuracy once-prove once-worker once-image once-image-fpm once-demo
 
 once-accuracy:
 	+$(ONCE) accuracy extension verification/accuracy.php
@@ -85,6 +89,9 @@ once-image:
 
 once-image-fpm:
 	+FPM_IMAGE=$(FPM_IMAGE) $(ONCE) image-fpm $(IMAGE_READS)
+
+once-demo:
+	+$(ONCE) demo $(DEMO_READS)
 
 release:
 	git fetch origin main
