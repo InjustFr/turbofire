@@ -1,12 +1,15 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning --max-old-space-size=8192 --max-semi-space-size=128
-import { parseArgs } from 'node:util';
+import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { reportComparison } from './compare.ts';
+import { open } from './open.ts';
 import { report } from './report.ts';
 import { run } from './run.ts';
 import { visible } from './text.ts';
 
 const USAGE = `Usage:
   turbofire run <script.php> [args]   trace a PHP script; every argument after it goes to the script
+  turbofire open [profile]            browse the profiles of /tmp/turbofire, or of the folder of this one,
+                                      in the web interface; stop it with Ctrl+C
   turbofire report <profile> [options]
                                       print a summary of a profile
   turbofire report --compare <before> <after> [options]
@@ -15,6 +18,13 @@ const USAGE = `Usage:
       --limit <n>                     lines in each ranking (default 10)
   turbofire --help
 `;
+
+const REPORT_OPTIONS = {
+    compare: { type: 'boolean' },
+    json: { type: 'boolean' },
+    limit: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+} as const;
 
 class UsageError extends Error {}
 
@@ -32,8 +42,16 @@ function runCommand(args: string[]): Promise<number> | number {
     return run(script, rest);
 }
 
+function openCommand(args: string[]): Promise<number> | number {
+    const { values, positionals } = parse(args, { help: { type: 'boolean', short: 'h' } });
+    if (values['help'] === true) return help();
+    const [path, extra] = positionals;
+    if (extra !== undefined) throw new UsageError(`unexpected argument ${extra}`);
+    return open(path);
+}
+
 function reportCommand(args: string[]): number {
-    const { values, positionals } = parse(args);
+    const { values, positionals } = parse(args, REPORT_OPTIONS);
     if (values.help === true) return help();
     const comparing = values.compare === true;
     const [path, second] = positionals;
@@ -49,18 +67,9 @@ function reportCommand(args: string[]): number {
     return comparing ? reportComparison(path, second as string, Number(limit), json) : report(path, Number(limit), json);
 }
 
-function parse(args: string[]) {
+function parse<T extends ParseArgsOptionsConfig>(args: string[], options: T) {
     try {
-        return parseArgs({
-            args,
-            allowPositionals: true,
-            options: {
-                compare: { type: 'boolean' },
-                json: { type: 'boolean' },
-                limit: { type: 'string' },
-                help: { type: 'boolean', short: 'h' },
-            },
-        });
+        return parseArgs({ args, allowPositionals: true, options });
     } catch (error) {
         throw new UsageError((error as Error).message.replaceAll('\n', ' '));
     }
@@ -69,6 +78,7 @@ function parse(args: string[]) {
 async function main([command, ...args]: string[]): Promise<number> {
     if (command === '--help' || command === '-h') return help();
     if (command === 'run') return runCommand(args);
+    if (command === 'open') return openCommand(args);
     if (command === 'report') return reportCommand(args);
     throw new UsageError(command === undefined ? 'no command' : `unknown command ${command}`);
 }

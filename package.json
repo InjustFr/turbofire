@@ -10,16 +10,21 @@
     },
     "scripts": {
         "lint": "eslint packages --max-warnings 0",
+        "build": "npm run build --workspaces --if-present",
+        "test:journey": "playwright test -c packages/web",
         "typecheck": "npm run typecheck --workspaces --if-present",
         "test": "vitest run --dir packages --exclude '**/*.e2e.test.ts'",
         "test:run": "vitest run --dir packages e2e.test"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
+        "@playwright/test": "~1.62",
         "@types/node": "^22.20.8",
         "eslint": "^10.17.0",
+        "eslint-plugin-vue": "^10.14.0",
         "typescript": "~6.0.3",
         "typescript-eslint": "^8.77.0",
-        "vitest": "^5.1.2"
+        "vitest": "^5.1.2",
+        "vue-eslint-parser": "^10.5.1"
     }
 }

@@ -1,12 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
-import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type Profile, type ProfileFunction, type TraceProfile } from '@turbofire/profile';
+import { analyze, inflated, mainCaller, ProfileError, readProfile, type FunctionRow, type Profile, type ProfileFunction, type TraceProfile } from '@turbofire/profile';
 import { code, markdown } from './markdown.ts';
 import { sampleFacts, sampleMarkdown } from './sample.ts';
 import { shorten, visible } from './text.ts';
 
-const LARGEST_FILE = 128 * 1024 * 1024;
-const MANY_CALLS = 100_000;
-const SHORT_CALL_NS = 1000;
+export const LARGEST_FILE = 128 * 1024 * 1024;
 
 export interface Line {
     name: string;
@@ -36,12 +34,6 @@ export function order<T extends string | number>(a: T, b: T): number {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function mainCaller(callers: Call[], self: number): Call | undefined {
-    return callers
-        .filter((call) => call.caller !== self)
-        .sort((a, b) => b.calls - a.calls || b.inclusive.time - a.inclusive.time || order(a.caller ?? -1, b.caller ?? -1))[0];
-}
-
 function lineOf(functions: FunctionRow[], index: number): Line {
     const row = functions[index] as FunctionRow;
     const main = mainCaller(row.callers, index);
@@ -59,10 +51,6 @@ function lineOf(functions: FunctionRow[], index: number): Line {
         mainCaller: main ? { name: caller === null ? null : shorten((functions[caller] as FunctionRow).name, 'ends'), calls: main.calls } : null,
         callsFromItself: row.callers.find((call) => call.caller === index)?.calls ?? 0,
     };
-}
-
-export function inflated(calls: number, time: number): boolean {
-    return calls >= MANY_CALLS && time / calls < SHORT_CALL_NS;
 }
 
 export function inflatedWarning(names: string[]): string {
@@ -145,7 +133,7 @@ export function load(path: string): Profile {
     return readProfile(readFileSync(path, 'utf8'));
 }
 
-const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
+export const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
 
 export function unreadable(path: string, error: unknown): number {
     const { code, message } = error as NodeJS.ErrnoException;
