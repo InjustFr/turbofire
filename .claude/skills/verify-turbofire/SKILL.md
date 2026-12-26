@@ -1,11 +1,11 @@
 ---
 name: verify-turbofire
-description: Drive the Turbofire profiler the way a user does (trace a PHP script, profile a web request with a token, FrankenPHP workers, record a Node script or server) and prove its counts, times, memory and overhead. Use before saying a change to extension/, packages/node, bench/ or the profile format works.
+description: Drive the Turbofire profiler the way a user does (turbofire run and report, trace a PHP script, profile a web request with a token, FrankenPHP workers, record a Node script or server) and prove its counts, times, memory and overhead. Use before saying a change to extension/, packages/node, packages/cli, bench/ or the profile format works.
 ---
 
 # Verify Turbofire
 
-Today's surface is the PHP extension: a CLI script traced with `TURBOFIRE_TRACE=1`, or a web request carrying the `X-Turbofire` token. Both write one JSON profile in `turbofire.output_dir`. The Node agent (`packages/node`, loaded with `node --import`) does the same for a script (`TURBOFIRE_TRACE=1`) or a server (`TURBOFIRE_TOKEN`, then `POST /start` and `/stop`).
+Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRACE=1`, or a web request carrying the `X-Turbofire` token, each writing one JSON profile in `turbofire.output_dir`), the Node agent (`packages/node`, loaded with `node --import`, for a script or a server) and the `turbofire` command (`run` traces a script, `report` reads a profile).
 
 ## Launch
 
@@ -19,6 +19,7 @@ Today's surface is the PHP extension: a CLI script traced with `TURBOFIRE_TRACE=
 
 | Question | Command |
 |---|---|
+| Do `run` and `report` work? | `npm ci`, `make test-run`, `npm test`, then [run](features/run.md) and [report](features/report.md) |
 | What does a trace of this script give? | `.claude/skills/verify-turbofire/drive.sh <script.php> [name]` |
 | Are counts, memory and time right? | `make accuracy` |
 | Do web requests, tokens and workers behave? | `make worker` (`WORKER_IMAGE=<local FrankenPHP image>` to avoid a download) |

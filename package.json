@@ -11,10 +11,12 @@
     "scripts": {
         "lint": "eslint packages --max-warnings 0",
         "typecheck": "npm run typecheck --workspaces --if-present",
-        "test": "vitest run --dir packages"
+        "test": "vitest run --dir packages --exclude '**/*.e2e.test.ts'",
+        "test:run": "vitest run --dir packages e2e.test"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
+        "@types/node": "^22.20.8",
         "eslint": "^10.17.0",
         "typescript": "~6.0.3",
         "typescript-eslint": "^8.77.0",
