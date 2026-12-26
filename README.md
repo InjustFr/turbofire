@@ -96,7 +96,7 @@ What a sampled PHP profile is and is not:
 - Times are **estimates**. There are no call counts and no memory: the profile holds `null`, never 0.
 - Waiting (`sleep`, a query) counts in the function that waits, as in tracing.
 - PHP is only read where it can be interrupted: at the start of a function, at each turn of a loop and after a built-in function. A user function with no loop and no call inside therefore has its time counted in its caller.
-- A long step PHP cannot interrupt (copying a large string) may be counted in the next built-in function called by the same function, or in a function called next if its body starts with a loop that sets no new local variable. Just before `Fiber::suspend()` it counts in the code that resumed the fiber; just before `Generator::next()` or `send()` it may count in the generator.
+- A long step PHP cannot interrupt (copying a large string) may be counted in the next built-in function called by the same function, or in a function called next if its body starts with a loop that assigns no local variable with `=` (arguments aside). Just before `Fiber::suspend()` it counts in the code that resumed the fiber; just before `Generator::next()` or `send()` it may count in the generator.
 - On PHP 8.4 and later a built-in function has its own time; those PHP runs without a call frame (`strlen`, `in_array` and the like) count in their caller. On PHP 8.3 built-in functions are not charged: their time counts in the function that called them, and one is listed only when it calls PHP code back.
 - Only the innermost 1024 frames of a deeper stack are kept, so such a call path starts in the middle.
 - A sampled web request also pays the "token set" cost below.
