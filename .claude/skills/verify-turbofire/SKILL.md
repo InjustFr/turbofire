@@ -22,6 +22,7 @@ Today's surface is the PHP extension: a CLI script traced with `TURBOFIRE_TRACE=
 | What does a trace of this script give? | `.claude/skills/verify-turbofire/drive.sh <script.php> [name]` |
 | Are counts, memory and time right? | `make accuracy` |
 | Do web requests, tokens and workers behave? | `make worker` (`WORKER_IMAGE=<local FrankenPHP image>` to avoid a download) |
+| Do the README's Docker lines work? | `make image` (`BASE_IMAGE=dunglas/frankenphp:1-php8.5` for another base) |
 | Does it build and pass on another PHP? | `make test-image PHP_IMAGE=php:8.4-cli` |
 | Does the Node agent record, control and count right? | `make ts` (real `node` processes against known answers) |
 | What does it cost? | `make bench` (`BENCH_VENDOR=<a vendor folder with nikic/php-parser>` adds real code) |

@@ -77,6 +77,78 @@ What a Node profile is and is not:
 
 Profiles hold function names, file paths and the script path. They never hold arguments, environment values, query strings or the token.
 
+## In Docker
+
+Profile a page of an app that runs in Docker. You need nothing from Turbofire on your machine: your Dockerfile downloads the sources of the extension and builds them. This works on the official `php` images (NTS and ZTS, Debian and Alpine) and on FrankenPHP, for PHP 8.3 to 8.6.
+
+Add these lines at the end of your Dockerfile, with the `ARG` line at the very top, above your first `FROM`, and set `PHP` to your base image:
+
+```dockerfile turbofire
+ARG PHP=php:8.5-cli
+
+FROM scratch AS turbofire-source
+ADD https://github.com/InjustFr/turbofire.git#main:extension /
+
+FROM ${PHP} AS turbofire-build
+COPY --from=turbofire-source / /usr/src/php/ext/turbofire
+RUN docker-php-ext-install turbofire
+
+FROM ${PHP} AS dev
+COPY --from=turbofire-build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
+RUN printf 'extension=turbofire\nturbofire.token=${TURBOFIRE_TOKEN}\n' > "$PHP_INI_DIR/conf.d/turbofire.ini"
+```
+
+If your Dockerfile already has a stage that sets PHP up, drop the `ARG` line and write the name of that stage instead of `${PHP}` in both places. The build needs root, so that stage must not end with another `USER`. The first two stages are thrown away: the lines add only the extension and its ini file to `dev`.
+
+Build the image from your project folder, which also gets a folder for the profiles:
+
+```sh turbofire-build
+mkdir -p profiles
+docker build --target dev -t my-app-dev .
+```
+
+Then run it. With an official `php` image, for an app whose front page is `public/index.php`:
+
+```sh turbofire-run
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e TURBOFIRE_TOKEN=change-me \
+  -v "$PWD/profiles:/tmp/turbofire" \
+  -v "$PWD:/app" -w /app \
+  -p 8000:8000 \
+  my-app-dev php -S 0.0.0.0:8000 -t public
+```
+
+With FrankenPHP, worker mode included:
+
+```sh turbofire-run-frankenphp
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e TURBOFIRE_TOKEN=change-me \
+  -e XDG_DATA_HOME=/tmp/data -e XDG_CONFIG_HOME=/tmp/config \
+  -v "$PWD/profiles:/tmp/turbofire" \
+  -v "$PWD:/app" \
+  -p 8443:443 \
+  my-app-dev
+```
+
+The two `XDG` variables let FrankenPHP keep its certificates in a folder your user can write: without them it stops at startup.
+
+Request a page with the token, in the header `X-Turbofire`:
+
+```sh
+curl -H 'X-Turbofire: change-me' http://localhost:8000/
+curl -k -H 'X-Turbofire: change-me' https://localhost:8443/
+```
+
+The profile is a JSON file in `profiles/`, in your project. Add `profiles/` to `.gitignore` and to `.dockerignore`. Without `TURBOFIRE_TOKEN`, or with an empty one, nothing is recorded.
+
+In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`.
+
+The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user.
+
+If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
+
+**Keep these lines in a development stage, never in production.** A set token slows every request, traced or not (see [What it costs](#what-it-costs)). Anyone who has the token can make your server trace and write files. Profiles reveal function names, file paths and request paths.
+
 ## What it costs
 
 ### PHP
