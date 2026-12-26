@@ -70,6 +70,7 @@ What a Node profile is and is not:
 - Waiting (timers, network, `await`) is reported apart, as idle time, and charged to no function.
 - Memory is what was allocated on the JavaScript heap. `Buffer` contents and other native memory are not in it.
 - Call counts are exact but per function, not per caller, and absent for `async` functions, generators, the top level of a file and Node's own functions. While counting, V8 runs the program unoptimised, so **times are inflated**.
+- A server recording includes, under Node's own functions, the work Node does to receive `/start` and `/stop`, so even an idle server shows some.
 - Only the main thread is recorded; worker threads run normally. A forked process writes its own profile.
 - A long recording grows in memory, and `/stop` blocks the event loop while it writes.
 - While recording, `SIGINT` and `SIGTERM` still leave a profile when the program has no handler of its own. Node delivers them between two turns of the event loop, so a program stuck in a loop then needs `SIGKILL`. A handler that ends the program by some other signal than these two leaves none.

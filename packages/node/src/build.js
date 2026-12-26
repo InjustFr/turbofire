@@ -1,21 +1,24 @@
+import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const AGENT = new URL('.', import.meta.url).href;
 const AGENT_PATH = fileURLToPath(AGENT);
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
-const RESUMABLE = /^(async\b|\*|function\s*\*)/;
+const RESUMABLE = /^(async\b|\*|function(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/.*[\n\r\u2028\u2029])*\*)/;
 
 const isAgent = (url) => url.startsWith(AGENT) || url.startsWith(AGENT_PATH);
 
+const withoutQuery = (path) => (existsSync(path) ? path : path.replace(/[?#].*$/s, ''));
+
 function filePath(url) {
-    if (url.startsWith('node:') || isAbsolute(url)) return url;
+    if (url.startsWith('node:') || isAbsolute(url)) return withoutQuery(url);
     if (!url.startsWith('file:')) return null;
     try {
         const parsed = new URL(url);
         parsed.search = '';
         parsed.hash = '';
-        return fileURLToPath(parsed);
+        return withoutQuery(fileURLToPath(parsed));
     } catch {
         return null;
     }
@@ -120,7 +123,7 @@ function readScripts(coverage, source) {
         if (text === null) continue;
         const ranges = functions.map(({ functionName, ranges: [range] }, index) => {
             const topLevel = index === 0 && functionName === '' && range.startOffset === 0;
-            const resumable = RESUMABLE.test(text.slice(range.startOffset, range.startOffset + 16));
+            const resumable = RESUMABLE.test(text.slice(range.startOffset, range.endOffset));
             const synthetic = functionName.startsWith('<');
             return {
                 name: functionName,

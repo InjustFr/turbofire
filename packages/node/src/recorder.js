@@ -8,10 +8,11 @@ const MEMORY_INTERVAL = 32768;
 function post(session, method, params) {
     const answers = [];
     session.post(method, params, (error, result) => {
-        if (error) throw new Error(`${method}: ${error.message}`);
-        answers.push(result);
+        answers.push({ error, result });
     });
-    return answers[0];
+    const [{ error, result }] = answers;
+    if (error) throw new Error(`${method}: ${error.message}`);
+    return result;
 }
 
 function begin(session, counts) {

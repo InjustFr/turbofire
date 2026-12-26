@@ -1,3 +1,4 @@
+import { constants } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { listen } from './control.js';
 import { createRecorder } from './recorder.js';
@@ -18,7 +19,7 @@ export function start(traced, token) {
         counts: process.env.TURBOFIRE_COUNTS === '1',
         label: scriptLabel(),
     });
-    const kill = process.kill;
+    const kill = Reflect.get(process, '_kill');
 
     const decidedByProgram = (signal) => process.listeners(signal).some((listener) => listener !== onSignal);
 
@@ -31,17 +32,18 @@ export function start(traced, token) {
             return;
         }
         finish();
-        kill.call(process, process.pid, signal);
+        process.kill(process.pid, signal);
     };
 
-    const beforeSelfKill = (pid, signal = 'SIGTERM') => {
-        if (pid === process.pid && SIGNALS.includes(signal) && !decidedByProgram(signal)) finish();
-        return kill.call(process, pid, signal);
+    const beforeSelfKill = (pid, number) => {
+        const signal = SIGNALS.find((name) => constants.signals[name] === number);
+        if (pid === process.pid && signal !== undefined && !decidedByProgram(signal)) finish();
+        return kill.call(process, pid, number);
     };
 
     const release = () => {
         for (const signal of SIGNALS) process.off(signal, onSignal);
-        if (process.kill === beforeSelfKill) process.kill = kill;
+        if (Reflect.get(process, '_kill') === beforeSelfKill) Reflect.set(process, '_kill', kill);
     };
 
     const control = {
@@ -51,7 +53,7 @@ export function start(traced, token) {
         start() {
             recorder.start();
             for (const signal of SIGNALS) process.prependListener(signal, onSignal);
-            process.kill = beforeSelfKill;
+            Reflect.set(process, '_kill', beforeSelfKill);
         },
         stop() {
             try {

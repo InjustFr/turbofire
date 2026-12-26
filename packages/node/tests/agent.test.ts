@@ -63,7 +63,7 @@ function rows(profile: SampleProfile) {
     return (name: string) => byName.get(name);
 }
 
-const WORK = 'function spin(ms) { const end = performance.now() + ms; let n = 0; while (performance.now() < end) n++ }\n';
+const WORK = 'function spin(ms) { const end = Date.now() + ms; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }\n';
 
 describe('recording a program', () => {
     it.each(['app.mjs', 'app.cjs'])('covers %s from start to exit without a warning', (name) => {
@@ -86,6 +86,7 @@ describe('recording a program', () => {
         ['process.exitCode = 7', 7],
         ["throw new Error('boom')", 1],
         ["Promise.reject(new Error('boom'))", 1],
+        ['process.kill(99999999, 0)', 1],
     ])('keeps the exit code and output after %j', (ending, code) => {
         const script = app('app.cjs', `console.log('out'); ${ending}`);
         const bare = run(script, {});
@@ -145,6 +146,18 @@ describe('recording a program', () => {
         expect(files(locked)).toEqual([]);
     });
 
+    it('says it cannot write when the program stops the sampling itself', () => {
+        const script = app(
+            'app.cjs',
+            `const { Session } = require('node:inspector')
+            const session = new Session(); session.connect()
+            for (const method of ['enable', 'startSampling', 'stopSampling']) session.post('HeapProfiler.' + method)`,
+        );
+        const result = run(script);
+
+        expect([result.status, result.stderr]).toEqual([0, expect.stringMatching(/^turbofire: cannot write the profile: .*\n$/)]);
+    });
+
     it('keeps the folder chosen at the start', () => {
         const script = app('app.cjs', `process.chdir('/')`);
         const base = mkdtempSync(join(ROOT, 'cwd-'));
@@ -175,12 +188,18 @@ describe('recording a program', () => {
 
     it('keeps private data out, in a private file', () => {
         writeFileSync(join(ROOT, 'lib.mjs'), 'export function imported() {}');
+        writeFileSync(join(ROOT, 'c#.cjs'), 'exports.sharp = function sharp() {}');
         const script = app(
             'app.mjs',
             `const { imported } = await import(${JSON.stringify(join(ROOT, 'lib.mjs'))} + '?token=query-secret#fragment-secret')
             imported()
+            const { createRequire } = await import('node:module')
+            createRequire(import.meta.url)(${JSON.stringify(join(ROOT, 'c#.cjs'))}).sharp()
             const data = await import('data:text/javascript,export function fromData() { return "data-secret" }')
-            data.fromData(); eval('(function fromEval() {})()')`,
+            data.fromData(); eval('(function fromEval() {})()')
+            eval('(function fromSourceUrl() {})()\\n//# sourceURL=/tmp/x.js?token=url-secret')
+            const { runInThisContext } = await import('node:vm')
+            runInThisContext('(function fromVm() {})()', { filename: '/a/b.js#vm-secret' })`,
         );
         const result = run(
             script,
@@ -193,7 +212,9 @@ describe('recording a program', () => {
 
         expect(text).not.toMatch(/secret/i);
         expect(row('imported')?.file).toBe(realpathSync(join(ROOT, 'lib.mjs')));
+        expect(row('sharp')?.file).toBe(realpathSync(join(ROOT, 'c#.cjs')));
         expect([row('fromData')?.file, row('fromEval')?.file]).toEqual([null, null]);
+        expect([row('fromSourceUrl')?.file, row('fromVm')?.file]).toEqual(['/tmp/x.js', '/a/b.js']);
         expect(statSync(result.out).mode & 0o777).toBe(0o700);
         expect(statSync(join(result.out, found[0] ?? '')).mode & 0o777).toBe(0o600);
     });
@@ -217,8 +238,10 @@ describe('figures, against answers the agent did not compute', () => {
         function left() { seen.left++ } function right() { seen.right++ }
         async function later() { await 1; await 2 }
         function* stream() { yield 1; yield 2 }
+        function/*c*/* commented() { yield 1; yield 2 }
+        function            * spaced() { yield 1; yield 2 }
         for (let i = 0; i < 1234; i++) { plain(); box.method(); arrow(); left(); if (i % 2) right() }
-        fib(20); later(); [...stream()]
+        fib(20); later(); [...stream()]; [...commented()]; [...spaced()]
         console.log(JSON.stringify(seen))`;
 
     it.each(['app.mjs', 'app.cjs'])('counts the calls of %s as the program does', (name) => {
@@ -228,7 +251,7 @@ describe('figures, against answers the agent did not compute', () => {
         delete expected['later'];
 
         for (const [fn, calls] of Object.entries(expected)) expect([fn, row(fn)?.calls]).toEqual([fn, calls]);
-        expect([row('later')?.calls ?? null, row('stream')?.calls ?? null]).toEqual([null, null]);
+        for (const fn of ['later', 'stream', 'commented', 'spaced']) expect([fn, row(fn)?.calls ?? null]).toEqual([fn, null]);
         expect(analyze(only(result.out)).functions.filter((entry) => entry.name.startsWith('module ') && entry.calls !== null)).toEqual([]);
     });
 
@@ -280,7 +303,9 @@ async function server(extra: Record<string, string> = {}) {
     const script = app(
         'server.cjs',
         `function hit() {}
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
         require('node:http').createServer((request, response) => {
+            if (request.url === '/fib') { const from = performance.now(); fib(27); return response.end(String(performance.now() - from)) }
             for (let i = 0; i < 1000; i++) hit()
             const end = performance.now() + Number(request.url.slice(1)); while (performance.now() < end);
             response.end('ok')
@@ -312,7 +337,12 @@ async function server(extra: Record<string, string> = {}) {
         return [response.status, (await response.text()).trim()] as const;
     };
     const call = (ms = 0) => fetch(`http://127.0.0.1:${stdout.trim()}/${ms}`).then((response) => response.text());
-    return { child, control, ask, call, out };
+    const timeFib = async () => {
+        const times = [];
+        for (let i = 0; i < 5; i++) times.push(Number(await (await fetch(`http://127.0.0.1:${stdout.trim()}/fib`)).text()));
+        return Math.min(...times);
+    };
+    return { child, control, ask, call, timeFib, out };
 }
 
 describe('recording a server', () => {
@@ -341,6 +371,19 @@ describe('recording a server', () => {
                 expect(profile.functions.filter((entry) => entry.file?.includes('packages/node/src'))).toEqual([]);
                 expect(readFileSync(path, 'utf8')).not.toContain(TOKEN);
             }
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('gives the program its speed back after a recording with counts', async () => {
+        const { child, ask, timeFib } = await server({ TURBOFIRE_COUNTS: '1' });
+        try {
+            await ask('/start');
+            const during = await timeFib();
+            await ask('/stop');
+
+            expect(await timeFib()).toBeLessThan(during / 2);
         } finally {
             child.kill('SIGKILL');
         }
