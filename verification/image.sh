@@ -110,10 +110,10 @@ fi
 get(){ curl -sfk --max-time 10 "$@"; }
 count(){ find "$work/project/profiles" -name '*.json' | wc -l | xargs; }
 expect(){
-  local i
+  local answered=$? i
   for i in $(seq 20); do [ "$(count)" -ge "$2" ] && break; sleep 0.25; done
   sleep 0.5
-  [ "$(count)" = "$2" ]; check $? "$1"
+  [ $answered = 0 ] && [ "$(count)" = "$2" ]; check $? "$1"
 }
 start(){
   send=$1; shift; extra=("$@")
