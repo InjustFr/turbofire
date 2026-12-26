@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
-import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type Profile } from '@turbofire/profile';
+import { analyze, ProfileError, readProfile, type Call, type FunctionRow, type TraceProfile } from '@turbofire/profile';
 import { code, markdown } from './markdown.ts';
 import { shorten, visible } from './text.ts';
 
@@ -64,7 +64,7 @@ function inflated(calls: number, time: number): boolean {
     return calls >= MANY_CALLS && time / calls < SHORT_CALL_NS;
 }
 
-export function facts(profile: Profile, limit: number) {
+export function facts(profile: TraceProfile, limit: number) {
     const { functions } = analyze(profile);
     const listed = new Set<number>();
     const rank = (figure: (row: FunctionRow) => number): Line[] =>
@@ -124,12 +124,14 @@ export function facts(profile: Profile, limit: number) {
     };
 }
 
-function load(path: string): Profile {
+function load(path: string): TraceProfile {
     const stats = statSync(path);
     if (stats.isDirectory()) throw new ProfileError('it is a folder');
     if (!stats.isFile()) throw new ProfileError('it is not a file');
     if (stats.size > LARGEST_FILE) throw new ProfileError('the file is too large to load (over 128 MB)');
-    return readProfile(readFileSync(path, 'utf8'));
+    const profile = readProfile(readFileSync(path, 'utf8'));
+    if (profile.mode !== 'trace') throw new ProfileError('mode: sampled Node profiles cannot be reported yet');
+    return profile;
 }
 
 const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };

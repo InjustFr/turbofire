@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyze, readProfile, type Call, type Figures } from '../src/index.ts';
+import { analyze, readProfile, type Call, type Figures, type TraceProfile } from '../src/index.ts';
 
 type Entry = [string, string | null, number];
 type Node = [number, number, number, number, number, number];
@@ -19,6 +19,12 @@ function profileText(functions: Entry[], nodes: Node[], outside: [number, number
         functions,
         nodes,
     });
+}
+
+function trace(text: string): TraceProfile {
+    const profile = readProfile(text);
+    if (profile.mode !== 'trace') throw new Error('not a trace');
+    return profile;
 }
 
 function seeded(seed: number): (below: number) => number {
@@ -113,7 +119,7 @@ describe('analyze', () => {
                 random(50),
             ],
         );
-        const profile = readProfile(profileText(entries, nodes, [random(9), random(9) - 4, random(9)]));
+        const profile = trace(profileText(entries, nodes, [random(9), random(9) - 4, random(9)]));
         const result = analyze(profile);
 
         const key = (index: number): string => JSON.stringify(entries[profile.nodes[index]?.function ?? -1]);

@@ -4,6 +4,7 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 
 - `extension/engine.h`: the call tree, plain C with no PHP in it, proved by CBMC. Every elapsed nanosecond and byte is charged to exactly one node; inclusive figures are derived, never stored.
 - `extension/turbofire.c`: PHP hooks, request detection, JSON.
+- `packages/node` (`@turbofire/node`): the Node agent, plain JavaScript loaded with `node --import`, driving V8 through `node:inspector`. Node 22.13 or later, or 24.
 - `verification/`: proofs, accuracy, container journeys. `bench/`: overhead.
 - `packages/profile` (`@turbofire/profile`): checks a profile and derives its figures, for every TypeScript tool. Node 22.13 or later, or 24; `make ts` runs its lint, types and tests.
 - `packages/cli` (`@turbofire/cli`): the `turbofire run` and `turbofire report` commands, run from source without a build. `make test-run` runs `run` against the real extension.
@@ -21,6 +22,24 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 
 ## Profile format `turbofire/1`
 
-One JSON object. Header: `format` (`turbofire/1`), `runtime`, `runtimeVersion`, `mode` (`trace`), `createdAt` (Unix ms), `label` (script path, or request method and path), `time` (total, ns), `peakMemory` (bytes), `droppedCalls` (calls past the node limit).
+One JSON object. Every mode has `format` (`turbofire/1`), `runtime`, `runtimeVersion`, `mode` (`trace` or `sample`), `createdAt` (Unix ms), `label` (script path, or request method and path; `node` for inline code). A reader refuses a mode it does not know.
+
+### `trace` (PHP): measured
+
+Header: `time` (total, ns), `peakMemory` (bytes), `droppedCalls` (calls past the node limit).
 
 `functions`: `[name, file, line]`. `nodes`: `[parent, function, calls, self time ns, self memory bytes, self peak growth bytes]`, parent `-1` at the top and always before its children. `outside`: time, memory and peak spent in no function. Self times plus `outside` equal `time`.
+
+### `sample` (Node): time and memory estimated
+
+Header:
+
+- `time`: estimated total ns of the samples that were not idle. `idle`: estimated ns spent waiting, not part of `time`.
+- `timeInterval`: ns between two time samples. `memoryInterval`: bytes allocated, on average, between two memory samples. They say how fine the estimates are.
+- `counts`: whether exact call counts were asked for. When `true`, times are inflated, because V8 runs the program unoptimised.
+
+`functions`: `[name, file, line, calls]`. `calls` is the exact number of calls started during the recording, or `null`: always `null` when `counts` is `false`, and for `async` functions, generators, the top level of a script or module, Node's own and native functions, a function started before the recording, and a function whose sampled entry cannot be matched to a counted one. Never 0. A function with a count may have no node. There are no counts per caller. `file` is `null` for native code, `eval` and `data:` modules.
+
+`nodes`: `[parent, function, self time ns, self allocated bytes]`, parent `-1` at the top and always before its children. Both figures are estimates. Allocated bytes are those of the JavaScript heap, objects already freed included; memory outside it (`Buffer` contents) is not there. Garbage collection is the function `(garbage collector)`. In a server recording, Node's own work to receive the control requests is included under Node's functions.
+
+`outside`: estimated `[time, memory]` spent in no function. Self times plus `outside` equal `time`. There is no peak memory and no dropped calls. V8 keeps only the innermost frames of a very deep stack (some 255 for time, 128 for memory), so such a call path starts in the middle.

@@ -37,6 +37,7 @@ describe('readProfile', () => {
     it('reads a profile written by the PHP extension', () => {
         const file = JSON.parse(PHP_PROFILE) as typeof valid;
         const profile = readProfile(PHP_PROFILE);
+        if (profile.mode !== 'trace') throw new Error('not a trace');
         const { outside, functions, nodes, ...header } = profile;
 
         expect(file).toMatchObject(header);
@@ -70,7 +71,7 @@ describe('readProfile', () => {
     it.each<[object, string]>([
         [{ format: 'secret/2' }, 'format: this format is not supported, expected turbofire/1'],
         [{ format: undefined }, 'format: this format is not supported, expected turbofire/1'],
-        [{ mode: 'sample' }, 'mode: this mode is not supported, expected trace'],
+        [{ mode: 'secret' }, 'mode: this mode is not supported, expected trace or sample'],
         [{ runtime: 1 }, 'runtime: expected a string'],
         [{ runtimeVersion: undefined }, 'runtimeVersion: expected a string'],
         [{ label: null }, 'label: expected a string'],

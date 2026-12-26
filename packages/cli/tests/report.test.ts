@@ -159,6 +159,13 @@ describe('report', () => {
         expect(stderr).toBe(`turbofire: cannot read ${folder}/bad\\x1b.json: format: this format is not supported, expected turbofire/1\n`);
     });
 
+    it('refuses a sampled profile', () => {
+        const sample = { mode: 'sample', counts: false, idle: 0, timeInterval: 1, memoryInterval: 1, outside: [0, 0] };
+        const { stdout, stderr, status } = turbofire(['report', profile([], [], sample)]);
+        expect([status, stdout]).toEqual([1, '']);
+        expect(stderr).toContain('mode: sampled Node profiles cannot be reported yet');
+    });
+
     it('stays quiet when its output is closed early', () => {
         const functions = Array.from({ length: 3000 }, (_, index): Entry => [`f${index}`, null, 0]);
         const path = profile(functions, functions.map((_, index): Node => [-1, index, 1, 1, 0, 0]));

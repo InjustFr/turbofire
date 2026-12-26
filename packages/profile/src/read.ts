@@ -16,13 +16,42 @@ export interface ProfileNode extends Figures {
     calls: number;
 }
 
-export interface Profile {
+export interface Estimate {
+    estimatedTime: number;
+    estimatedMemory: number;
+}
+
+export interface SampleFunction extends ProfileFunction {
+    calls: number | null;
+}
+
+export interface SampleNode extends Estimate {
+    parent: number;
+    function: number;
+}
+
+interface Header {
     format: 'turbofire/1';
     runtime: string;
     runtimeVersion: string;
-    mode: 'trace';
     createdAt: number;
     label: string;
+}
+
+export interface SampleProfile extends Header {
+    mode: 'sample';
+    estimatedTime: number;
+    estimatedIdle: number;
+    timeInterval: number;
+    memoryInterval: number;
+    counts: boolean;
+    outside: Estimate;
+    functions: SampleFunction[];
+    nodes: SampleNode[];
+}
+
+export interface TraceProfile extends Header {
+    mode: 'trace';
     time: number;
     peakMemory: number;
     droppedCalls: number;
@@ -30,6 +59,8 @@ export interface Profile {
     functions: ProfileFunction[];
     nodes: ProfileNode[];
 }
+
+export type Profile = TraceProfile | SampleProfile;
 
 export class ProfileError extends Error {
     override readonly name = 'ProfileError';
@@ -95,19 +126,25 @@ function readFunction(value: unknown, index: number): ProfileFunction {
     return { name, file, line };
 }
 
-function readNode(value: unknown, index: number, functions: number): ProfileNode {
-    if (!isTuple(value, 6)) refuse(`nodes[${index}]`, 'an array of 6 figures');
-    const [parent, fn, calls, time, memory, peak] = value;
+function readLink(value: unknown[], index: number, functions: number): { parent: number; function: number } {
+    const [parent, fn] = value;
     if (!isInteger(parent, -1) || parent >= index) refuse(`nodes[${index}] parent`, '-1 or an earlier node');
     if (!isInteger(fn, 0) || fn >= functions) refuse(`nodes[${index}] function`, 'an index of functions');
+    return { parent, function: fn };
+}
+
+function readNode(value: unknown, index: number, functions: number): ProfileNode {
+    if (!isTuple(value, 6)) refuse(`nodes[${index}]`, 'an array of 6 figures');
+    const link = readLink(value, index, functions);
+    const [, , calls, time, memory, peak] = value;
     if (!isInteger(calls, 1)) refuse(`nodes[${index}] calls`, 'an exact integer of at least 1');
     if (!isInteger(time, 0)) refuse(`nodes[${index}] self time`, NATURAL);
     if (!isInteger(memory)) refuse(`nodes[${index}] self memory`, 'an exact integer');
     if (!isInteger(peak, 0)) refuse(`nodes[${index}] self peak growth`, NATURAL);
-    return { parent, function: fn, calls, time, memory, peak };
+    return { ...link, calls, time, memory, peak };
 }
 
-function checkSums({ time, outside, nodes }: Profile): void {
+function checkSums({ time, outside, nodes }: TraceProfile): void {
     let times = outside.time;
     let memories = Math.abs(outside.memory);
     let peaks = outside.peak;
@@ -126,21 +163,83 @@ function checkSums({ time, outside, nodes }: Profile): void {
     }
 }
 
-export function readProfile(text: string): Profile {
-    const data = parse(text);
-    if (data['format'] !== 'turbofire/1') {
-        throw new ProfileError('format: this format is not supported, expected turbofire/1');
+function readSampleFunction(value: unknown, index: number, counts: boolean): SampleFunction {
+    if (!isTuple(value, 4)) refuse(`functions[${index}]`, 'an array [name, file, line, calls]');
+    const entry = readFunction(value.slice(0, 3), index);
+    const calls = value[3];
+    if (calls === null) return { ...entry, calls };
+    if (!counts) refuse(`functions[${index}] calls`, 'null, as counts are off');
+    if (!isInteger(calls, 1)) refuse(`functions[${index}] calls`, 'null or an exact integer of at least 1');
+    return { ...entry, calls };
+}
+
+function estimate(time: unknown, memory: unknown, place: string): Estimate {
+    if (!isInteger(time, 0)) refuse(`${place} time`, NATURAL);
+    if (!isInteger(memory, 0)) refuse(`${place} memory`, NATURAL);
+    return { estimatedTime: time, estimatedMemory: memory };
+}
+
+function readSampleNode(value: unknown, index: number, functions: number): SampleNode {
+    if (!isTuple(value, 4)) refuse(`nodes[${index}]`, 'an array of 4 figures');
+    const link = readLink(value, index, functions);
+    return { ...link, ...estimate(value[2], value[3], `nodes[${index}] self`) };
+}
+
+function interval(data: Partial<Record<string, unknown>>, field: string): number {
+    const value = data[field];
+    return isInteger(value, 1) ? value : refuse(field, 'an exact integer of at least 1');
+}
+
+function checkEstimates({ estimatedTime, outside, functions, nodes }: SampleProfile): void {
+    let times = outside.estimatedTime;
+    let memories = outside.estimatedMemory;
+    for (const node of nodes) {
+        times += node.estimatedTime;
+        memories += node.estimatedMemory;
     }
-    if (data['mode'] !== 'trace') {
-        throw new ProfileError('mode: this mode is not supported, expected trace');
+    const calls = functions.reduce((total, entry) => total + (entry.calls ?? 0), 0);
+    if (Math.max(times, memories, calls) > Number.MAX_SAFE_INTEGER) {
+        throw new ProfileError('nodes: figures too large to be added exactly');
     }
-    const header = {
-        format: 'turbofire/1' as const,
+    if (times !== estimatedTime) {
+        throw new ProfileError('time: the self times plus the outside time do not equal it');
+    }
+}
+
+function readHeader(data: Partial<Record<string, unknown>>): Header {
+    return {
+        format: 'turbofire/1',
         runtime: string(data, 'runtime'),
         runtimeVersion: string(data, 'runtimeVersion'),
-        mode: 'trace' as const,
         createdAt: natural(data, 'createdAt'),
         label: string(data, 'label'),
+    };
+}
+
+function readSample(data: Partial<Record<string, unknown>>): SampleProfile {
+    const header = readHeader(data);
+    const counts = data['counts'];
+    if (typeof counts !== 'boolean') refuse('counts', 'a boolean');
+    const outside = data['outside'];
+    if (!isTuple(outside, 2)) refuse('outside', 'an array of 2 figures');
+    const figures = {
+        estimatedTime: natural(data, 'time'),
+        estimatedIdle: natural(data, 'idle'),
+        timeInterval: interval(data, 'timeInterval'),
+        memoryInterval: interval(data, 'memoryInterval'),
+        outside: estimate(outside[0], outside[1], 'outside'),
+    };
+    const functions = list(data, 'functions').map((entry, index) => readSampleFunction(entry, index, counts));
+    const nodes = list(data, 'nodes').map((node, index) => readSampleNode(node, index, functions.length));
+    const profile: SampleProfile = { ...header, mode: 'sample', counts, ...figures, functions, nodes };
+    checkEstimates(profile);
+    return profile;
+}
+
+function readTrace(data: Partial<Record<string, unknown>>): TraceProfile {
+    const header = {
+        ...readHeader(data),
+        mode: 'trace' as const,
         time: natural(data, 'time'),
         peakMemory: natural(data, 'peakMemory'),
         droppedCalls: natural(data, 'droppedCalls'),
@@ -148,7 +247,19 @@ export function readProfile(text: string): Profile {
     };
     const functions = list(data, 'functions').map(readFunction);
     const nodes = list(data, 'nodes').map((node, index) => readNode(node, index, functions.length));
-    const profile: Profile = { ...header, functions, nodes };
+    const profile: TraceProfile = { ...header, functions, nodes };
     checkSums(profile);
     return profile;
+}
+
+export function readProfile(text: string): Profile {
+    const data = parse(text);
+    if (data['format'] !== 'turbofire/1') {
+        throw new ProfileError('format: this format is not supported, expected turbofire/1');
+    }
+    if (data['mode'] === 'sample') return readSample(data);
+    if (data['mode'] !== 'trace') {
+        throw new ProfileError('mode: this mode is not supported, expected trace or sample');
+    }
+    return readTrace(data);
 }

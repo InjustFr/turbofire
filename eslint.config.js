@@ -14,6 +14,12 @@ export default defineConfig(
         },
     },
     {
+        files: ['packages/**/*.js'],
+        extends: [eslint.configs.recommended],
+        linterOptions: { noInlineConfig: true },
+        rules: { 'no-undef': 'off' },
+    },
+    {
         files: ['packages/profile/src/**/*.ts'],
         rules: {
             'no-restricted-imports': ['error', { patterns: [{ regex: '^[^.]', message: 'The domain imports no package.' }] }],

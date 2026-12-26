@@ -1,0 +1,433 @@
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { analyze, readProfile, type SampleProfile } from '../../profile/src/index.ts';
+
+const AGENT = new URL('../src/agent.js', import.meta.url).href;
+const ROOT = mkdtempSync(join(tmpdir(), 'turbofire-'));
+const TOKEN = 'very-secret-token';
+const TIMEOUT = 60_000;
+
+afterAll(() => {
+    rmSync(ROOT, { recursive: true, force: true });
+});
+
+function app(name: string, source: string): string {
+    const directory = mkdtempSync(join(ROOT, 'app-'));
+    const path = join(directory, name);
+    writeFileSync(path, source);
+    return path;
+}
+
+function environment(out: string, extra: Record<string, string>): NodeJS.ProcessEnv {
+    const clean = Object.entries(process.env).filter(([key]) => !/^(TURBOFIRE_|NODE_OPTIONS$)/.test(key));
+    return { ...Object.fromEntries(clean), TURBOFIRE_OUTPUT_DIR: out, ...extra };
+}
+
+function run(script: string, extra: Record<string, string> = { TURBOFIRE_TRACE: '1' }, args: string[] = []) {
+    const out = join(mkdtempSync(join(ROOT, 'out-')), 'profiles');
+    const result: SpawnSyncReturns<string> = spawnSync(process.execPath, ['--import', AGENT, script, ...args], {
+        env: environment(out, extra),
+        encoding: 'utf8',
+        timeout: TIMEOUT,
+    });
+    return { ...result, out };
+}
+
+function files(out: string): string[] {
+    try {
+        return readdirSync(out);
+    } catch {
+        return [];
+    }
+}
+
+function read(path: string): SampleProfile {
+    const profile = readProfile(readFileSync(path, 'utf8'));
+    if (profile.mode !== 'sample') throw new Error('not a sample');
+    return profile;
+}
+
+function only(out: string): SampleProfile {
+    const found = files(out);
+    expect(found).toEqual([expect.stringMatching(/^\d+-[0-9a-f]{16}\.json$/)]);
+    return read(join(out, found[0] ?? ''));
+}
+
+function rows(profile: SampleProfile) {
+    const byName = new Map(analyze(profile).functions.map((row) => [row.name, row]));
+    return (name: string) => byName.get(name);
+}
+
+const WORK = 'function spin(ms) { const end = Date.now() + ms; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }\n';
+
+describe('recording a program', () => {
+    it.each(['app.mjs', 'app.cjs'])('covers %s from start to exit without a warning', (name) => {
+        const result = run(app(name, `${WORK}spin(100); console.log('done')`));
+
+        expect([result.status, result.stdout, result.stderr]).toEqual([0, 'done\n', '']);
+        expect(rows(only(result.out))('spin')?.inclusive.estimatedTime).toBeGreaterThan(50e6);
+    });
+
+    it.each([{}, { TURBOFIRE_TRACE: '0' }, { TURBOFIRE_TOKEN: '' }])('does nothing when not asked: %j', (extra) => {
+        const result = run(app('app.cjs', `console.log(process.listenerCount('exit'))`), extra);
+
+        expect([result.status, result.stdout, result.stderr]).toEqual([0, '0\n', '']);
+        expect(() => statSync(result.out)).toThrow('ENOENT');
+    });
+
+    it.each([
+        ['', 0],
+        ['process.exit(7)', 7],
+        ['process.exitCode = 7', 7],
+        ["throw new Error('boom')", 1],
+        ["Promise.reject(new Error('boom'))", 1],
+        ['process.kill(99999999, 0)', 1],
+    ])('keeps the exit code and output after %j', (ending, code) => {
+        const script = app('app.cjs', `console.log('out'); ${ending}`);
+        const bare = run(script, {});
+        const traced = run(script);
+
+        expect([traced.status, traced.stdout, traced.stderr]).toEqual([code, bare.stdout, bare.stderr]);
+        only(traced.out);
+    });
+
+    it.each(['SIGINT', 'SIGTERM'] as const)('leaves a profile and still ends by %s', (signal) => {
+        const result = run(app('app.cjs', `setTimeout(() => process.kill(process.pid, '${signal}'), 20); setInterval(() => {}, 1000)`));
+
+        expect(result.signal).toBe(signal);
+        only(result.out);
+    });
+
+    it('leaves a signal from outside to end the program', async () => {
+        const script = app('app.cjs', `console.log('up'); setInterval(() => {}, 1000)`);
+        const out = join(mkdtempSync(join(ROOT, 'out-')), 'profiles');
+        const child = spawn(process.execPath, ['--import', AGENT, script], {
+            env: environment(out, { TURBOFIRE_TRACE: '1' }),
+        });
+        child.stdout.once('data', () => {
+            child.kill('SIGTERM');
+        });
+        const [, signal] = (await once(child, 'exit')) as [unknown, string];
+
+        expect(signal).toBe('SIGTERM');
+        only(out);
+    });
+
+    it.each([
+        ["process.on('SIGINT', () => { console.log('handled'); process.exit(3) })", 3, null],
+        ["process.once('SIGINT', () => { console.log('handled'); process.kill(process.pid, 'SIGINT') })", null, 'SIGINT'],
+        [
+            "const h = () => { console.log('handled'); if (process.listenerCount('SIGINT') === 1) { process.off('SIGINT', h); process.kill(process.pid, 'SIGINT') } }; process.on('SIGINT', h)",
+            null,
+            'SIGINT',
+        ],
+    ])('lets the handler of the program decide: %s', (handler, status, signal) => {
+        const result = run(
+            app('app.cjs', `${handler}; setTimeout(() => process.kill(process.pid, 'SIGINT'), 20); setTimeout(() => {}, 5000)`),
+        );
+
+        expect([result.stdout, result.status, result.signal]).toEqual(['handled\n', status, signal]);
+        only(result.out);
+    });
+
+    it('says it cannot write and keeps the exit code', () => {
+        const script = app('app.cjs', `console.log('out'); process.exitCode = 7`);
+        const locked = mkdtempSync(join(ROOT, 'locked-'));
+        chmodSync(locked, 0o500);
+        const result = run(script, { TURBOFIRE_TRACE: '1', TURBOFIRE_OUTPUT_DIR: locked });
+
+        expect([result.status, result.stdout]).toEqual([7, 'out\n']);
+        expect(result.stderr).toBe('turbofire: cannot write the profile: EACCES\n');
+        expect(files(locked)).toEqual([]);
+    });
+
+    it('says it cannot write when the program stops the sampling itself', () => {
+        const script = app(
+            'app.cjs',
+            `const { Session } = require('node:inspector')
+            const session = new Session(); session.connect()
+            for (const method of ['enable', 'startSampling', 'stopSampling']) session.post('HeapProfiler.' + method)`,
+        );
+        const result = run(script);
+
+        expect([result.status, result.stderr]).toEqual([0, expect.stringMatching(/^turbofire: cannot write the profile: .*\n$/)]);
+    });
+
+    it('keeps the folder chosen at the start', () => {
+        const script = app('app.cjs', `process.chdir('/')`);
+        const base = mkdtempSync(join(ROOT, 'cwd-'));
+        const result = spawnSync(process.execPath, ['--import', AGENT, script], {
+            cwd: base,
+            env: environment('relative', { TURBOFIRE_TRACE: '1' }),
+        });
+
+        expect(result.status).toBe(0);
+        only(join(base, 'relative'));
+    });
+
+    it('records the main thread only, and one profile per process', () => {
+        const worker = app('worker.cjs', `require('node:worker_threads').parentPort.postMessage('from worker')`);
+        const child = app('child.cjs', `process.exitCode = 0`);
+        const script = app(
+            'app.cjs',
+            `const { Worker } = require('node:worker_threads')
+            require('node:child_process').fork(${JSON.stringify(child)})
+            new Worker(${JSON.stringify(worker)}).on('message', (m) => console.log(m))`,
+        );
+        const result = run(script);
+
+        expect([result.status, result.stdout]).toEqual([0, 'from worker\n']);
+        const labels = files(result.out).map((name) => read(join(result.out, name)).label);
+        expect(labels.map((label) => label.split('/').at(-1)).toSorted()).toEqual(['app.cjs', 'child.cjs']);
+    });
+
+    it('keeps private data out, in a private file', () => {
+        writeFileSync(join(ROOT, 'lib.mjs'), 'export function imported() {}');
+        writeFileSync(join(ROOT, 'c#.cjs'), 'exports.sharp = function sharp() {}');
+        const script = app(
+            'app.mjs',
+            `const { imported } = await import(${JSON.stringify(join(ROOT, 'lib.mjs'))} + '?token=query-secret#fragment-secret')
+            imported()
+            const { createRequire } = await import('node:module')
+            createRequire(import.meta.url)(${JSON.stringify(join(ROOT, 'c#.cjs'))}).sharp()
+            const data = await import('data:text/javascript,export function fromData() { return "data-secret" }')
+            data.fromData(); eval('(function fromEval() {})()')
+            eval('(function fromSourceUrl() {})()\\n//# sourceURL=/tmp/x.js?token=url-secret')
+            const { runInThisContext } = await import('node:vm')
+            runInThisContext('(function fromVm() {})()', { filename: '/a/b.js#vm-secret' })`,
+        );
+        const result = run(
+            script,
+            { TURBOFIRE_TRACE: '1', TURBOFIRE_COUNTS: '1', TURBOFIRE_TOKEN: TOKEN, TURBOFIRE_PORT: '0', SECRET: 'env-secret' },
+            ['argument-secret'],
+        );
+        const found = files(result.out);
+        const text = readFileSync(join(result.out, found[0] ?? ''), 'utf8');
+        const row = rows(only(result.out));
+
+        expect(text).not.toMatch(/secret/i);
+        expect(row('imported')?.file).toBe(realpathSync(join(ROOT, 'lib.mjs')));
+        expect(row('sharp')?.file).toBe(realpathSync(join(ROOT, 'c#.cjs')));
+        expect([row('fromData')?.file, row('fromEval')?.file]).toEqual([null, null]);
+        expect([row('fromSourceUrl')?.file, row('fromVm')?.file]).toEqual(['/tmp/x.js', '/a/b.js']);
+        expect(statSync(result.out).mode & 0o777).toBe(0o700);
+        expect(statSync(join(result.out, found[0] ?? '')).mode & 0o777).toBe(0o600);
+    });
+
+    it('labels inline code without its arguments', () => {
+        const out = join(mkdtempSync(join(ROOT, 'out-')), 'profiles');
+        spawnSync(process.execPath, ['--import', AGENT, '-e', '1', '/argument-secret'], {
+            env: environment(out, { TURBOFIRE_TRACE: '1' }),
+        });
+
+        expect(only(out).label).toBe('node');
+    });
+});
+
+describe('figures, against answers the agent did not compute', () => {
+    const counted = `const seen = { plain: 0, fib: 0, method: 0, arrow: 0, left: 0, right: 0, later: 0 }
+        function plain() { seen.plain++ }
+        function fib(n) { seen.fib++; return n < 2 ? n : fib(n - 1) + fib(n - 2) }
+        const box = { method() { seen.method++ } }
+        const arrow = () => { seen.arrow++ }
+        function left() { seen.left++ } function right() { seen.right++ }
+        async function later() { await 1; await 2 }
+        function* stream() { yield 1; yield 2 }
+        function/*c*/* commented() { yield 1; yield 2 }
+        function            * spaced() { yield 1; yield 2 }
+        for (let i = 0; i < 1234; i++) { plain(); box.method(); arrow(); left(); if (i % 2) right() }
+        fib(20); later(); [...stream()]; [...commented()]; [...spaced()]
+        console.log(JSON.stringify(seen))`;
+
+    it.each(['app.mjs', 'app.cjs'])('counts the calls of %s as the program does', (name) => {
+        const result = run(app(name, counted), { TURBOFIRE_TRACE: '1', TURBOFIRE_COUNTS: '1' });
+        const expected = JSON.parse(result.stdout) as Record<string, number>;
+        const row = rows(only(result.out));
+        delete expected['later'];
+
+        for (const [fn, calls] of Object.entries(expected)) expect([fn, row(fn)?.calls]).toEqual([fn, calls]);
+        for (const fn of ['later', 'stream', 'commented', 'spaced']) expect([fn, row(fn)?.calls ?? null]).toEqual([fn, null]);
+        expect(analyze(only(result.out)).functions.filter((entry) => entry.name.startsWith('module ') && entry.calls !== null)).toEqual([]);
+    });
+
+    it('leaves every count absent unless asked', () => {
+        const profile = only(run(app('app.cjs', counted)).out);
+
+        expect(profile.counts).toBe(false);
+        expect(profile.functions.filter((entry) => entry.calls !== null)).toEqual([]);
+    });
+
+    it('charges time to the function that computes, within 10% of its own clock, and waiting to nobody', () => {
+        const script = app(
+            'app.mjs',
+            `function burn() { const from = Date.now(); let n = 0; while (Date.now() - from < 800) for (let i = 0; i < 100000; i++) n = (n + i) | 0; console.log(Date.now() - from) }
+            const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+            async function waiter() { await pause(500); afterWait() }
+            function afterWait() { const end = Date.now() + 100; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }
+            burn(); await waiter()`,
+        );
+        const result = run(script);
+        const profile = only(result.out);
+        const row = rows(profile);
+        const burnt = Number(result.stdout) * 1e6;
+
+        expect(Math.abs((row('burn')?.inclusive.estimatedTime ?? 0) - burnt) / burnt).toBeLessThan(0.1);
+        expect(row('waiter')?.inclusive.estimatedTime ?? 0).toBeLessThan(150e6);
+        expect(row('waiter')?.self.estimatedTime ?? 0).toBeLessThan(50e6);
+        expect(row('afterWait')?.inclusive.estimatedTime).toBeGreaterThan(80e6);
+        expect(profile.estimatedIdle).toBeGreaterThan(400e6);
+    });
+
+    it('estimates the bytes allocated, freed ones included, within 15%', () => {
+        const script = app(
+            'app.cjs',
+            `let last; function allocate() { for (let i = 0; i < 700000; i++) last = new Array(100).fill(1) }
+            allocate()`,
+        );
+        const elements = 100 * 8;
+        const headers = 16 + 32;
+        const total = 700_000 * (elements + headers);
+        const found = rows(only(run(script).out))('allocate')?.inclusive.estimatedMemory ?? 0;
+
+        expect(total).toBeGreaterThan(500e6);
+        expect(Math.abs(found - total) / total).toBeLessThan(0.15);
+    }, 120_000);
+});
+
+async function server(extra: Record<string, string> = {}) {
+    const script = app(
+        'server.cjs',
+        `function hit() {}
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
+        require('node:http').createServer((request, response) => {
+            if (request.url === '/fib') { const from = performance.now(); fib(27); return response.end(String(performance.now() - from)) }
+            for (let i = 0; i < 1000; i++) hit()
+            const end = performance.now() + Number(request.url.slice(1)); while (performance.now() < end);
+            response.end('ok')
+        }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`,
+    );
+    const out = join(mkdtempSync(join(ROOT, 'out-')), 'profiles');
+    const child = spawn(process.execPath, ['--import', AGENT, script], {
+        env: environment(out, { TURBOFIRE_TOKEN: TOKEN, TURBOFIRE_PORT: '0', ...extra }),
+    });
+    let stderr = '';
+    let stdout = '';
+    const ready = new Promise<void>((done) => {
+        const check = (): void => {
+            if (/listening on \S+\n/.test(stderr) && stdout.includes('\n')) done();
+        };
+        child.stderr.on('data', (chunk) => {
+            stderr += String(chunk);
+            check();
+        });
+        child.stdout.on('data', (chunk) => {
+            stdout += String(chunk);
+            check();
+        });
+    });
+    await ready;
+    const control = /listening on (\S+)/.exec(stderr)?.[1] ?? '';
+    const ask = async (path: string, token: string | null = TOKEN, method = 'POST') => {
+        const response = await fetch(control + path, { method, headers: token === null ? {} : { 'X-Turbofire': token } });
+        return [response.status, (await response.text()).trim()] as const;
+    };
+    const call = (ms = 0) => fetch(`http://127.0.0.1:${stdout.trim()}/${ms}`).then((response) => response.text());
+    const timeFib = async () => {
+        const times = [];
+        for (let i = 0; i < 5; i++) times.push(Number(await (await fetch(`http://127.0.0.1:${stdout.trim()}/fib`)).text()));
+        return Math.min(...times);
+    };
+    return { child, control, ask, call, timeFib, out };
+}
+
+describe('recording a server', () => {
+    it('starts and stops on demand, several times, with the token only', async () => {
+        const { child, control, ask, call, out } = await server({ TURBOFIRE_COUNTS: '1' });
+        try {
+            expect(control).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+            for (const wrong of [null, '', 'x', `${TOKEN.slice(0, -1)}x`, `${TOKEN}x`]) {
+                expect(await ask('/start', wrong)).toEqual([403, 'Forbidden.']);
+            }
+            expect(await ask('/stop')).toEqual([409, 'No recording is running.']);
+            expect(await ask('/other')).toEqual([404, 'Not found.']);
+            expect(await ask('/start', TOKEN, 'GET')).toEqual([405, 'Use POST.']);
+            await call();
+            expect(files(out)).toEqual([]);
+
+            for (const requests of [2, 3]) {
+                expect((await ask('/start'))[0]).toBe(200);
+                expect((await ask('/start'))[0]).toBe(409);
+                for (let i = 0; i < requests; i++) await call(20);
+                const [status, path] = await ask('/stop');
+                const profile = read(path);
+
+                expect(status).toBe(200);
+                expect(rows(profile)('hit')?.calls).toBe(requests * 1000);
+                expect(profile.functions.filter((entry) => entry.file?.includes('packages/node/src'))).toEqual([]);
+                expect(readFileSync(path, 'utf8')).not.toContain(TOKEN);
+            }
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('gives the program its speed back after a recording with counts', async () => {
+        const { child, ask, timeFib } = await server({ TURBOFIRE_COUNTS: '1' });
+        try {
+            await ask('/start');
+            const during = await timeFib();
+            await ask('/stop');
+
+            expect(await timeFib()).toBeLessThan(during / 2);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('answers 500 when it cannot write, and records again', async () => {
+        const locked = mkdtempSync(join(ROOT, 'locked-'));
+        chmodSync(locked, 0o500);
+        const { child, ask, call } = await server({ TURBOFIRE_OUTPUT_DIR: locked });
+        try {
+            await ask('/start');
+            expect(await ask('/stop')).toEqual([500, 'Turbofire cannot write the profile.']);
+            await call();
+            expect((await ask('/start'))[0]).toBe(200);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('keeps a recording still running when the server is stopped by a signal', async () => {
+        const { child, ask, out } = await server();
+        await ask('/start');
+        child.kill('SIGTERM');
+        const [, signal] = (await once(child, 'exit')) as [unknown, string];
+
+        expect(signal).toBe('SIGTERM');
+        only(out);
+    }, TIMEOUT);
+
+    it('leaves a program running when the port is taken or invalid, and does not keep it alive', async () => {
+        const taken = createServer().listen(0, '127.0.0.1');
+        await new Promise((done) => taken.once('listening', () => {
+            done(undefined);
+        }));
+        const address = taken.address();
+        const port = typeof address === 'object' ? String(address?.port) : '';
+        const script = app('app.cjs', `setTimeout(() => console.log('ran'), 200)`);
+        const env = { TURBOFIRE_TOKEN: TOKEN };
+
+        for (const value of [port, 'nope', '70000']) {
+            const result = run(script, { ...env, TURBOFIRE_PORT: value });
+            expect([result.status, result.stdout, result.stderr]).toEqual([0, 'ran\n', expect.stringMatching(/^turbofire: .*\n$/)]);
+        }
+        expect(run(script, { ...env, TURBOFIRE_PORT: '0' }).status).toBe(0);
+        taken.close();
+    }, TIMEOUT);
+});

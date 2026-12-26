@@ -1,12 +1,14 @@
 # Turbofire
 
-A performance profiler for PHP, and soon Node, made to be read by people and by AI assistants. It records exact call counts, time and memory for every caller and callee, on your own machine.
+A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension works and is tested. The `run` and `report` commands work from a clone of this repository. The web interface, comparing profiles, the MCP server and the Node agent are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands work from a clone of this repository. The web interface, comparing profiles and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
-You need PHP 8.3 or later with its development headers, a C compiler, and Node 22.13 or later (or 24) for the `turbofire` command. The extension itself does not need Node. The command is not on npm yet: run it from a clone.
+### PHP
+
+You need PHP 8.3 or later with its development headers and a C compiler. The `turbofire` command also needs Node 22.13 or later (or 24); the extension itself does not need Node. The command is not on npm yet: run it from a clone.
 
 ```sh
 npm ci
@@ -19,7 +21,7 @@ npx turbofire report /tmp/turbofire/1798299926917-0123456789abcdef.json
 
 `run <script.php> [args]` traces the script with the `php` of your PATH and your php.ini. The script keeps its input, output and exit code (128 + the signal number if a signal kills it), and receives every argument after its path. Turbofire prints the path of the profile on stderr, one for each process the script forks, and waits for those processes to end, as well as for PHP programs the script leaves running in the background.
 
-`report <profile>` prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
+`report <profile>` reads a PHP profile (not yet a sampled Node one) and prints a Markdown summary, short enough to paste into an AI prompt: totals, then the hottest functions by self time, inclusive time, memory (how much each one raised the peak) and calls.
 
 | Option | Default | |
 |---|---|---|
@@ -72,7 +74,124 @@ curl -H 'X-Turbofire: change-me' https://localhost/slow-page
 
 Profiles hold function names, file paths and the request path. They never hold arguments, query strings or headers.
 
+### Node
+
+Node 22.13 or later, or 24. Nothing to compile and no dependency: the agent is loaded with `--import` from a clone of this repository.
+
+```sh
+TURBOFIRE_TRACE=1 node --import /path/to/turbofire/packages/node/src/agent.js app.js
+```
+
+The profile covers the program from start to exit, `process.exit` and uncaught errors included. It keeps its exit code and output.
+
+For a server, set a secret, then start and stop a recording without restarting it:
+
+```sh
+TURBOFIRE_TOKEN=change-me node --import /path/to/turbofire/packages/node/src/agent.js server.js
+curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/start
+curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/stop
+```
+
+`/stop` answers with the path of the profile, which covers everything the process did in between. The listener only exists when a token is set, and only on `127.0.0.1`.
+
+| Variable | Default | |
+|---|---|---|
+| `TURBOFIRE_TRACE` | unset | `1` records from start to exit |
+| `TURBOFIRE_TOKEN` | unset | secret of the start and stop listener; none, no listener |
+| `TURBOFIRE_PORT` | `7226` | port of the listener; `0` picks a free one, printed on stderr |
+| `TURBOFIRE_OUTPUT_DIR` | `/tmp/turbofire` | where profiles go |
+| `TURBOFIRE_COUNTS` | unset | `1` adds exact call counts per function, at a high cost |
+
+With neither `TURBOFIRE_TRACE=1` nor `TURBOFIRE_TOKEN`, the agent does nothing.
+
+What a Node profile is and is not:
+
+- Time and memory are **estimates**, sampled every millisecond and every 32 KiB. A function far shorter than that may not appear.
+- Waiting (timers, network, `await`) is reported apart, as idle time, and charged to no function.
+- Memory is what was allocated on the JavaScript heap. `Buffer` contents and other native memory are not in it.
+- Call counts are exact but per function, not per caller, and absent for `async` functions, generators, the top level of a file and Node's own functions. While counting, V8 runs the program unoptimised, so **times are inflated**.
+- A server recording includes, under Node's own functions, the work Node does to receive `/start` and `/stop`, so even an idle server shows some.
+- Only the main thread is recorded; worker threads run normally. A forked process writes its own profile.
+- A long recording grows in memory, and `/stop` blocks the event loop while it writes.
+- While recording, `SIGINT` and `SIGTERM` still leave a profile when the program has no handler of its own. Node delivers them between two turns of the event loop, so a program stuck in a loop then needs `SIGKILL`. A handler that ends the program by some other signal than these two leaves none.
+
+Profiles hold function names, file paths and the script path. They never hold arguments, environment values, query strings or the token.
+
+## In Docker
+
+Profile a page of an app that runs in Docker. You need nothing from Turbofire on your machine: your Dockerfile downloads the sources of the extension and builds them. This works on the official `php` images (NTS and ZTS, Debian and Alpine) and on FrankenPHP, for PHP 8.3 to 8.6.
+
+Add these lines at the end of your Dockerfile, with the `ARG` line at the very top, above your first `FROM`, and set `PHP` to your base image:
+
+```dockerfile turbofire
+ARG PHP=php:8.5-cli
+
+FROM scratch AS turbofire-source
+ADD https://github.com/InjustFr/turbofire.git#main:extension /
+
+FROM ${PHP} AS turbofire-build
+COPY --from=turbofire-source / /usr/src/php/ext/turbofire
+RUN docker-php-ext-install turbofire
+
+FROM ${PHP} AS dev
+COPY --from=turbofire-build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
+RUN printf 'extension=turbofire\nturbofire.token=${TURBOFIRE_TOKEN}\n' > "$PHP_INI_DIR/conf.d/turbofire.ini"
+```
+
+If your Dockerfile already has a stage that sets PHP up, drop the `ARG` line and write the name of that stage instead of `${PHP}` in both places. The build needs root, so that stage must not end with another `USER`. The first two stages are thrown away: the lines add only the extension and its ini file to `dev`.
+
+Build the image from your project folder, which also gets a folder for the profiles:
+
+```sh turbofire-build
+mkdir -p profiles
+docker build --target dev -t my-app-dev .
+```
+
+Then run it. With an official `php` image, for an app whose front page is `public/index.php`:
+
+```sh turbofire-run
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e TURBOFIRE_TOKEN=change-me \
+  -v "$PWD/profiles:/tmp/turbofire" \
+  -v "$PWD:/app" -w /app \
+  -p 8000:8000 \
+  my-app-dev php -S 0.0.0.0:8000 -t public
+```
+
+With FrankenPHP, worker mode included:
+
+```sh turbofire-run-frankenphp
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e TURBOFIRE_TOKEN=change-me \
+  -e XDG_DATA_HOME=/tmp/data -e XDG_CONFIG_HOME=/tmp/config \
+  -v "$PWD/profiles:/tmp/turbofire" \
+  -v "$PWD:/app" \
+  -p 8443:443 \
+  my-app-dev
+```
+
+The two `XDG` variables let FrankenPHP keep its certificates in a folder your user can write: without them it stops at startup.
+
+Request a page with the token, in the header `X-Turbofire`:
+
+```sh
+curl -H 'X-Turbofire: change-me' http://localhost:8000/
+curl -k -H 'X-Turbofire: change-me' https://localhost:8443/
+```
+
+The profile is a JSON file in `profiles/`, in your project. Add `profiles/` to `.gitignore` and to `.dockerignore`. Without `TURBOFIRE_TOKEN`, or with an empty one, nothing is recorded.
+
+In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`.
+
+The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user.
+
+If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
+
+**Keep these lines in a development stage, never in production.** A set token slows every request, traced or not (see [What it costs](#what-it-costs)). Anyone who has the token can make your server trace and write files. Profiles reveal function names, file paths and request paths.
+
 ## What it costs
+
+### PHP
 
 CPU time of the whole process, PHP 8.6 on an Apple Silicon laptop, fastest of 11 interleaved runs (`make bench`):
 
@@ -88,10 +207,30 @@ On Linux (thread-safe PHP 8.5 in a container on the same laptop), tracing cost a
 
 Tracing adds some 30 to 40 ns to a call on macOS and 70 to 95 ns on Linux. A function called a million times therefore looks slower than it is, while its count stays exact. Measure your own machine with `make bench`.
 
+### Node
+
+CPU time of the whole process in ms, Node 22.16 on an Apple M1 Max, fastest of 11 interleaved runs (`make bench`):
+
+| | No agent | Token set, not recording | Sampling | Sampling with counts |
+|---|---|---|---|---|
+| `fib(35)`, tiny calls | 118 | 140 (+19%) | 163 (+38%) | 431 (+266%) |
+| Building, sorting and rendering orders | 563 | 578 (+3%) | 657 (+17%) | 1177 (+109%) |
+
+The machine was loaded: between two series the sampling figure on the orders moved between +9% and +17%, so read differences under 10% as noise. Loading the agent adds some 15 to 40 ms to a process, and recording about as much again, which weighs most on short programs.
+
 ## Why trust the numbers
 
 - `make accuracy` runs random programs whose call counts are known in advance, and compares memory and time with PHP's own functions.
 - `make prove` checks the call-tree engine with the [CBMC](https://www.cprover.org/cbmc/) model checker, then breaks the engine in seven ways and requires each to be caught. Its bounds and assumptions are [written down](.claude/skills/verify-turbofire-engine/SKILL.md).
+
+The Node agent's tests (`make ts`) compare it with answers it did not compute:
+
+| Figure | Reference | Tolerance | Why |
+|---|---|---|---|
+| Calls | the program counting its own | exact | V8 counts every call |
+| Time of a function busy 800 ms without allocating | the program's clock | 10% | 1 ms samples, and a loaded machine |
+| Waiting 500 ms then working 100 ms | the same | the function shows under 150 ms | waiting is idle time |
+| Allocating 593 MB in small arrays | the size of V8's arrays, 848 bytes each | 15% | one sample every 32 KiB |
 
 ## Licence
 

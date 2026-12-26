@@ -5,10 +5,11 @@ EXTENSION := $(CURDIR)/extension/modules/turbofire.so
 
 WORKER_IMAGE ?= dunglas/frankenphp:1-php8.5
 PHP_IMAGE ?= php:8.5-cli
+BASE_IMAGE ?= php:8.5-cli
 ONCE := python3 bin/once.py
 SANDBOX := docker run --rm --network none --user 0 --entrypoint bash -v $(CURDIR)/extension:/source:ro -v $(CURDIR)/verification/docker:/verify:ro
 
-.PHONY: extension test-extension accuracy prove bench worker test-image rules ts test-run qa once-accuracy once-prove once-worker release
+.PHONY: extension test-extension accuracy prove bench worker test-image image rules ts test-run qa once-accuracy once-prove once-worker release
 
 extension:
 	cd extension && { [ -f Makefile ] || { phpize && ./configure --enable-turbofire; }; } >/dev/null
@@ -26,12 +27,16 @@ prove:
 
 bench: extension
 	php bench/overhead.php 11
+	node bench/node.js 11
 
 worker:
 	$(SANDBOX) $(WORKER_IMAGE) /verify/worker.sh
 
 test-image:
 	$(SANDBOX) $(PHP_IMAGE) /verify/extension.sh
+
+image:
+	verification/image.sh $(BASE_IMAGE)
 
 rules:
 	python3 bin/rules.py
@@ -51,7 +56,7 @@ test-run: extension
 qa: rules test-run
 	+$(ONCE) ts . ':!extension' ':!verification' ':!bench' ':!docs' ':!.claude' ':!*.md'
 	+$(ONCE) test-extension extension
-	$(MAKE) -j3 once-accuracy once-prove once-worker
+	$(MAKE) -j3 once-accuracy once-prove once-worker image
 
 once-accuracy:
 	+$(ONCE) accuracy extension verification/accuracy.php

@@ -82,7 +82,7 @@ jobs:
       - if: contains(fromJSON(needs.prepare.outputs.jobs)[matrix.tool].stack, 'node')
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ fromJSON(needs.prepare.outputs.jobs)[matrix.tool].stack == 'node24' && 24 || 22 }}
 
       - run: ${{ fromJSON(needs.prepare.outputs.jobs)[matrix.tool].run }}
 
