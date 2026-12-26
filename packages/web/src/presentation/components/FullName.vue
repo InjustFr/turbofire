@@ -2,50 +2,62 @@
 import { TooltipContent, TooltipPortal, TooltipRoot, TooltipTrigger } from 'reka-ui';
 import { computed } from 'vue';
 import { RouterLink, type RouteLocationRaw } from 'vue-router';
-import { keepEnd } from '../../domain/format.ts';
+import { keepEnd, segments } from '../../domain/format.ts';
 
-const props = withDefaults(defineProps<{ text: string; to?: RouteLocationRaw | undefined; max?: number }>(), { to: undefined, max: 48 });
-const short = computed(() => keepEnd(props.text, props.max));
+const props = withDefaults(defineProps<{ text: string; to?: RouteLocationRaw | undefined; most?: number | undefined }>(), {
+    to: undefined,
+    most: undefined,
+});
+const short = computed(() => (props.most === undefined ? props.text : keepEnd(props.text, props.most)));
+const parts = computed(() => segments(short.value));
 </script>
 
 <template>
     <TooltipRoot v-if="short !== text">
         <TooltipTrigger as-child>
-            <RouterLink v-if="to" class="name name--link name--cut" :to="to" :aria-label="text">{{ short }}</RouterLink>
-            <span v-else class="name name--cut" tabindex="0" :aria-label="text">{{ short }}</span>
+            <component :is="to ? RouterLink : 'span'" v-bind="to ? { to } : { tabindex: 0 }" class="name" :class="{ 'name--link': to }" :aria-label="text">
+                <template v-for="(part, index) in parts" :key="index"><wbr v-if="index > 0" /><span class="name__part">{{ part }}</span></template>
+            </component>
         </TooltipTrigger>
         <TooltipPortal>
-            <TooltipContent class="name__full" side="top" :collision-padding="8">{{ text }}</TooltipContent>
+            <TooltipContent class="name__full" side="top" :collision-padding="8">
+                <template v-for="(part, index) in segments(text)" :key="index"><wbr v-if="index > 0" />{{ part }}</template>
+            </TooltipContent>
         </TooltipPortal>
     </TooltipRoot>
-    <RouterLink v-else-if="to" class="name name--link" :to="to">{{ text }}</RouterLink>
-    <span v-else class="name">{{ text }}</span>
+    <component :is="to ? RouterLink : 'span'" v-else v-bind="to ? { to } : {}" class="name" :class="{ 'name--link': to }">
+        <template v-for="(part, index) in parts" :key="index"><wbr v-if="index > 0" /><span class="name__part">{{ part }}</span></template>
+    </component>
 </template>
 
 <style scoped>
 .name {
-    overflow-wrap: anywhere;
     unicode-bidi: isolate;
 }
 
-.name--cut {
-    word-break: break-all;
+.name__part {
+    white-space: nowrap;
 }
 
 .name--link {
-    color: inherit;
+    color: var(--blue);
+    text-decoration: none;
+}
+
+.name--link:hover {
     text-decoration: underline;
-    text-underline-offset: 0.2rem;
 }
 </style>
 
 <style>
 .name__full {
     max-width: min(40rem, 90vw);
+    max-height: 50vh;
+    overflow: auto;
     padding: var(--space-8) var(--space-12);
-    overflow-wrap: anywhere;
-    background: var(--navy);
-    color: var(--white);
+    border-radius: var(--radius);
+    background: var(--text);
+    color: var(--panel);
     font-size: var(--text-small);
     user-select: text;
     z-index: 10;

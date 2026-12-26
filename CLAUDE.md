@@ -25,6 +25,8 @@ Profiler for PHP (first) and Node. C extension for PHP; TypeScript for the Node 
 
 One JSON object. Every mode has `format` (`turbofire/1`), `runtime`, `runtimeVersion`, `mode` (`trace` or `sample`), `createdAt` (Unix ms), `label` (script path, or request method and path; `node` for inline code). A reader refuses a mode it does not know.
 
+The order of the nodes is the call order, in both modes: a `trace` node is written at its first call, a `sample` node when a sample first saw it (nodes only the memory sampler saw come after). Readers list functions, callers and callees in that order.
+
 ### `trace` (PHP): measured
 
 Header: `time` (total, ns), `peakMemory` (bytes), `droppedCalls` (calls past the node limit).

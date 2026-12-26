@@ -56,7 +56,9 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
                         :class="[`table__cell--${column.key}`, { 'table__cell--number': column.numeric }]"
                         :data-column="column.key"
                     >
-                        <slot name="cell" :row="row" :column="column" />
+                        <div :class="`table__box table__box--${column.key}`">
+                            <slot name="cell" :row="row" :column="column" />
+                        </div>
                     </td>
                 </tr>
             </tbody>
@@ -73,17 +75,14 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 .table__grid {
     width: 100%;
     border-collapse: collapse;
-    font-size: var(--text-base);
 }
 
 .table__head {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 0.1875rem solid var(--navy);
-    color: var(--muted);
-    font-size: var(--text-small);
-    font-weight: 600;
+    padding: var(--space-8);
+    border-bottom: var(--space-1) solid var(--border);
+    color: var(--faint);
+    font-weight: 500;
     text-align: left;
-    white-space: nowrap;
 }
 
 .table__head--number,
@@ -103,20 +102,29 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     cursor: pointer;
 }
 
+.table__sort:hover {
+    color: var(--blue);
+}
+
 .table__sort--on {
-    color: var(--navy);
-    font-weight: 800;
+    color: var(--text);
+    font-weight: 600;
 }
 
 .table__icon {
-    width: 1rem;
-    height: 1rem;
+    width: 0.875rem;
+    height: 0.875rem;
 }
 
 .table__cell {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 0.0625rem solid var(--rule);
-    vertical-align: top;
+    padding: var(--space-4) var(--space-8);
+    border-bottom: var(--space-1) solid var(--line);
+    vertical-align: middle;
+    height: 2.75rem;
+}
+
+.table__row:hover {
+    background: var(--blue-soft);
 }
 
 .table__cell--number {
@@ -127,27 +135,42 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     min-width: 11rem;
 }
 
-.table__row--hot .table__cell:first-child {
-    box-shadow: inset 0.5rem 0 var(--red);
-    padding-left: var(--space-24);
+.table__box--name,
+.table__box--caller {
+    overflow-x: auto;
+    margin: calc(-1 * var(--space-4));
+    padding: var(--space-4);
+}
+
+.table__box--name {
+    max-width: min(24rem, 26vw);
+}
+
+.table__box--caller {
+    max-width: min(14rem, 16vw);
+}
+
+.table__row--hot {
+    background: var(--hot-soft);
+}
+
+.table__row--hot .table__cell--selfTime {
+    color: var(--hot-text);
+    font-weight: 600;
 }
 
 @media (width < 48rem) {
-    .table__head {
-        white-space: normal;
-    }
-
     .table__head,
     .table__cell {
-        padding-inline: var(--space-8);
+        padding-inline: var(--space-4);
     }
 
     .table__cell--name {
-        min-width: 9rem;
+        min-width: 7rem;
     }
 
-    .table__row--hot .table__cell:first-child {
-        padding-left: var(--space-16);
+    .table__box--name {
+        max-width: 40vw;
     }
 }
 </style>

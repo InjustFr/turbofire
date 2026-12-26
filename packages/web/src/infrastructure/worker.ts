@@ -66,10 +66,10 @@ function found<T>(value: T | null): T {
 }
 
 const methods: { [M in Method]: (args: Methods[M][0]) => Promise<Methods[M][1]> } = {
-    overview: async (args) => overview(await profile(args.profile), args.sort, args.dir),
+    overview: async (args) => overview(await profile(args.profile), args.sort, args.dir, args.least),
     table: async (args) => {
         const loaded = await profile(args.profile);
-        return { summary: loaded.summary, table: table(loaded, args.sort, args.dir, args.search, args.page) };
+        return { summary: loaded.summary, table: table(loaded, args.sort, args.dir, args.search, args.page), slowest: loaded.slowest };
     },
     detail: async (args) => found(detail(await profile(args.profile), args.fn, args.callers, args.callees)),
     compare: async (args) => (await compared(args.before, args.after)).summary,

@@ -15,6 +15,10 @@ export function visible(text: string): string {
     return text.replace(UNPRINTABLE, escape);
 }
 
+export function isGarbageCollection({ name, file, line }: { name: string; file: string | null; line: number }): boolean {
+    return name === '(garbage collector)' && file === null && line === 0;
+}
+
 export function inflated(calls: number, time: number): boolean {
     return calls >= MANY_CALLS && time / calls < SHORT_CALL_NS;
 }

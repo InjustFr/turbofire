@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { useAddress } from './application/useAddress.ts';
 import { reading } from './application/useReading.ts';
-import { keepEnd } from './domain/format.ts';
+import FullName from './presentation/components/FullName.vue';
 import { useFormat } from './presentation/useFormat.ts';
 
 const { t } = useI18n();
@@ -14,9 +14,11 @@ const address = useAddress();
 const route = useRoute();
 const main = ref<HTMLElement>();
 
-const tabs = computed(() => {
-    const query: Record<string, string> = address.profile.value === '' ? {} : { profile: address.profile.value };
-    return (['overview', 'functions', 'compare'] as const).map((name) => ({ name, to: { path: `/${name}`, query } }));
+const open = computed(() => address.profile.value !== '');
+const links = computed(() => {
+    const query: Record<string, string> = open.value ? { profile: address.profile.value } : {};
+    const views = open.value ? (['overview', 'functions', 'compare'] as const) : (['compare'] as const);
+    return views.map((name) => ({ name, to: { path: `/${name}`, query } }));
 });
 
 watch(
@@ -31,27 +33,26 @@ watch(
 <template>
     <TooltipProvider :delay-duration="200">
         <a class="skip" href="#content" @click.prevent="main?.focus()">{{ t('nav.skip') }}</a>
-        <header class="header">
-            <b class="header__name">Turbofire</b>
-            <nav class="header__tabs" :aria-label="t('nav.label')">
-                <RouterLink
-                    v-for="tab in tabs"
-                    :key="tab.name"
-                    class="header__tab"
-                    active-class="header__tab--on"
-                    :to="tab.to"
-                >
-                    {{ t(`nav.${tab.name}`) }}
-                </RouterLink>
-            </nav>
-            <span class="header__file">
-                <span v-if="reading">{{ keepEnd(reading.label, 48) }}, {{ date(reading.createdAt) }}</span>
-                <RouterLink :to="{ path: '/' }">{{ t('nav.change') }}</RouterLink>
-            </span>
-        </header>
-        <main id="content" ref="main" class="main" tabindex="-1">
-            <RouterView />
-        </main>
+        <div class="shell">
+            <header class="side">
+                <b class="side__name">Turbofire</b>
+                <nav class="side__views" :aria-label="t('nav.label')">
+                    <RouterLink v-for="link in links" :key="link.name" class="side__view" active-class="side__view--on" :to="link.to">
+                        {{ t(`nav.${link.name}`) }}
+                    </RouterLink>
+                </nav>
+                <div class="side__profile">
+                    <template v-if="open && reading">
+                        <span class="side__label"><FullName :text="reading.label" /></span>
+                        <span class="side__date">{{ date(reading.createdAt) }}</span>
+                    </template>
+                    <RouterLink :to="{ path: '/' }">{{ t('nav.change') }}</RouterLink>
+                </div>
+            </header>
+            <main id="content" ref="main" class="main" tabindex="-1">
+                <RouterView />
+            </main>
+        </div>
     </TooltipProvider>
 </template>
 
@@ -64,70 +65,118 @@ watch(
 .skip:focus {
     left: var(--space-8);
     top: var(--space-8);
-    background: var(--white);
+    background: var(--panel);
     padding: var(--space-8);
     z-index: 10;
 }
 
-.header {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: var(--space-32);
-    align-items: center;
-    min-height: 4rem;
-    padding-inline: var(--page-pad);
-    background: var(--navy);
-    color: var(--white);
+.shell {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    min-height: 100vh;
 }
 
-.header__name {
+.side {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-24);
+    padding: var(--space-24) var(--space-12);
+    border-right: var(--space-1) solid var(--border);
+    background: var(--panel);
+    min-width: 0;
+}
+
+.side__name {
+    padding-inline: var(--space-8);
     font-size: var(--text-large);
-    font-weight: 800;
+    font-weight: 600;
 }
 
-.header__tabs {
+.side__views {
     display: flex;
+    flex-direction: column;
     gap: var(--space-4);
-    align-self: stretch;
 }
 
-.header__tab {
-    display: flex;
-    align-items: center;
-    padding: var(--space-12) var(--space-12) var(--space-8);
-    border-bottom: 0.375rem solid transparent;
-    color: inherit;
+.side__view {
+    padding: var(--space-8) var(--space-12);
+    border-radius: var(--radius);
+    color: var(--muted);
     text-decoration: none;
 }
 
-.header__tab--on {
-    border-color: var(--yellow);
-    font-weight: 700;
+.side__view:hover {
+    background: var(--line);
+    color: var(--text);
 }
 
-.header__file {
+.side__view--on,
+.side__view--on:hover {
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.3rem;
+}
+
+.side__profile {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-16);
-    margin-left: auto;
-    padding-block: var(--space-8);
-    min-width: 0;
-    overflow-wrap: anywhere;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding-inline: var(--space-8);
+    overflow-x: auto;
 }
 
-.header__file a {
-    color: inherit;
+.side__label {
+    font-weight: 500;
 }
 
-.header :focus-visible {
-    outline-color: var(--yellow);
+.side__date {
+    color: var(--muted);
+    font-size: var(--text-small);
 }
 
 .main {
-    padding: 0 var(--page-pad) var(--space-32);
+    padding: var(--space-16) var(--page-pad) var(--space-32);
+    min-width: 0;
 }
 
 .main:focus {
     outline: none;
+}
+
+@media (width < 48rem) {
+    .shell {
+        display: block;
+    }
+
+    .side {
+        flex-flow: row wrap;
+        align-items: center;
+        gap: var(--space-8) var(--space-16);
+        padding: var(--space-8) var(--page-pad);
+        border-right: 0;
+        border-bottom: var(--space-1) solid var(--border);
+    }
+
+    .side__name {
+        padding: 0;
+        font-size: var(--text-medium);
+    }
+
+    .side__views {
+        flex-direction: row;
+    }
+
+    .side__view {
+        padding: var(--space-4) var(--space-8);
+    }
+
+    .side__profile {
+        flex-flow: row wrap;
+        column-gap: var(--space-12);
+        width: 100%;
+        padding: 0;
+    }
 }
 </style>

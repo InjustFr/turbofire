@@ -50,6 +50,7 @@ export function order(count: number, key: (id: number) => Key, direction: Direct
 export function sortKey(functions: Fn[], key: SortKey, caller: (id: number) => string | null): (id: number) => number | string | null {
     return (id) => {
         const fn = functions[id] as Fn;
+        if (key === 'call') return id;
         if (key === 'name') return fn.name.toLowerCase();
         if (key === 'caller') return caller(id)?.toLowerCase() ?? null;
         if (key === 'memory') return fn.peak ?? fn.selfMemory;

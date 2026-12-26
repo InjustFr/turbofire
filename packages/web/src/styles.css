@@ -1,29 +1,36 @@
-@import '@fontsource/overpass/400.css';
-@import '@fontsource/overpass/600.css';
-@import '@fontsource/overpass/700.css';
-@import '@fontsource/overpass/800.css';
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
 
 :root {
-    --navy: #12305e;
-    --red: #e4002b;
-    --green: #00843d;
-    --yellow: #f2a900;
-    --muted: #41587f;
-    --faint: #5a6d8e;
-    --rule: #d5dce8;
-    --white: #fff;
+    --ground: #f8fafc;
+    --panel: #fff;
+    --border: #e2e8f0;
+    --line: #f1f5f9;
+    --text: #0f172a;
+    --muted: #475569;
+    --faint: #64748b;
+    --blue: #2563eb;
+    --blue-soft: #eff6ff;
+    --time: #fdba74;
+    --hot: #f97316;
+    --hot-soft: #fff7ed;
+    --hot-text: #9a3412;
+    --space-1: 0.0625rem;
+    --space-2: 0.125rem;
     --space-4: 0.25rem;
     --space-8: 0.5rem;
     --space-12: 0.75rem;
     --space-16: 1rem;
     --space-24: 1.5rem;
     --space-32: 2rem;
-    --page-pad: 2.5rem;
-    --text-small: 0.875rem;
-    --text-base: 0.9375rem;
-    --text-medium: 1.0625rem;
+    --page-pad: 2rem;
+    --radius: 0.5rem;
+    --text-small: 0.75rem;
+    --text-base: 0.875rem;
+    --text-medium: 1rem;
     --text-large: 1.375rem;
-    --text-huge: 2rem;
+    --text-huge: 1.5rem;
 }
 
 *,
@@ -34,45 +41,84 @@
 
 body {
     margin: 0;
-    background: var(--white);
-    color: var(--navy);
-    font-family: Overpass, sans-serif;
+    background: var(--ground);
+    color: var(--text);
+    font-family: Inter, sans-serif;
     font-size: var(--text-base);
     font-variant-numeric: tabular-nums;
+    accent-color: var(--blue);
+}
+
+::selection {
+    background: var(--blue);
+    color: var(--panel);
 }
 
 h1,
 h2,
 h3 {
     margin-block: var(--space-8);
-    overflow-wrap: anywhere;
+    overflow-x: auto;
+    font-weight: 600;
+}
+
+h1 {
+    font-size: var(--text-large);
+}
+
+h2 {
+    font-size: var(--text-medium);
 }
 
 a {
-    color: var(--navy);
+    color: var(--blue);
+}
+
+input[type='radio']:hover {
+    cursor: pointer;
 }
 
 :focus-visible {
-    outline: 0.1875rem solid var(--navy);
-    outline-offset: 0.125rem;
+    outline: var(--space-2) solid var(--blue);
+    outline-offset: var(--space-2);
+}
+
+.panel {
+    min-width: 0;
+    margin-block: var(--space-12);
+    padding: var(--space-12) var(--space-16);
+    border: var(--space-1) solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel);
 }
 
 .button,
 .input {
-    border: 0.125rem solid var(--navy);
-    border-radius: 0.25rem;
-    background: var(--white);
-    color: var(--navy);
+    border: var(--space-1) solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel);
+    color: var(--text);
     font: inherit;
     padding: var(--space-4) var(--space-12);
 }
 
 .button {
     display: inline-flex;
-    gap: var(--space-4);
+    gap: var(--space-8);
     align-items: center;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
+}
+
+.button:hover,
+.input:hover {
+    border-color: var(--blue);
+}
+
+.button[aria-pressed='true'] {
+    border-color: var(--blue);
+    background: var(--blue-soft);
+    color: var(--blue);
 }
 
 .button:disabled,
@@ -83,8 +129,8 @@ a {
 
 .visually-hidden {
     position: absolute;
-    width: 0.0625rem;
-    height: 0.0625rem;
+    width: var(--space-1);
+    height: var(--space-1);
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -93,6 +139,5 @@ a {
 @media (width < 48rem) {
     :root {
         --page-pad: 1rem;
-        --text-huge: 1.5rem;
     }
 }

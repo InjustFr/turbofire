@@ -1,23 +1,31 @@
 # Design
 
-The approved design is [docs/design/overview.html](docs/design/overview.html), with its [contract](packages/web/.impeccable/surfaces/index-html.md). The interface still shows the first design, described below, until issue #33 is done. Rules for the code: [docs/guides/frontend.md](docs/guides/frontend.md).
+The interface follows [docs/design/overview.html](docs/design/overview.html) and its [contract](packages/web/.impeccable/surfaces/index-html.md): the layout of the usual profilers. Rules for the code: [docs/guides/frontend.md](docs/guides/frontend.md).
 
 ## Tokens
 
-In `packages/web/src/styles.css`. Navy `#12305e` for header and text, red `#e4002b` for the slow path only, dashed green `#00843d` for branches, yellow `#f2a900` for the current tab and notes, on white. Overpass, self-hosted, tabular figures.
+In `packages/web/src/styles.css`. Light slate ground `#f8fafc`, white panels with a thin border `#e2e8f0`, slate text `#0f172a` (`#475569` and `#64748b` for secondary text), blue `#2563eb` for navigation, links, selection and focus, orange `#fdba74` for time in the flame graph. Strong orange `#f97316` is for the block of the slowest function only; its table row is pale orange. Inter, self-hosted, tabular figures. No dark theme, no motion.
+
+## Shell
+
+Navigation on the left (Overview, Functions, Compare), the profile being read and a link to all profiles. Below 48rem it is a row on top.
 
 ## Screens
 
 | Screen | Holds |
 |---|---|
 | List | recent profiles, or how to record one |
-| Overview | the sentence, one line of context, warnings, the route, ten functions |
+| Overview | label, sentence, warnings, four figures, flame graph, ten functions |
 | Functions | every function, 100 a page, sort and search |
-| Function | figures, location, route, callers and callees |
-| Compare | before and after, totals, notes, differences |
+| Function | figures, location, callers, callees, call stack |
+| Compare | before and after, the verdict sentence, what can mislead, totals, differences, notes on method |
 
-## Route
+Tables are in call order until a column is chosen; a comparison starts with the largest change. The slowest function is marked with a word, and the garbage collector is never it.
 
-A line is as thick as the time that goes through it, on a scale of the total time. The slow path is solid and ends on a red ring; branches are dashed. Above six stations the middle ones fold into one. Choosing a station redraws the route once, not at all under reduced motion. Below 48rem it runs top to bottom.
+## Flame graph
 
-No shipped image: icons come from Lucide, the lines are CSS.
+Entry script on top, width by total time, same call paths merged, left to right in call order. Sibling blocks under 0.5% of the total (1% below 48rem) are grouped, and the ones too narrow to show are counted. 12 levels first, then up to 200 levels and 5,000 blocks. The slowest function has strong orange and a dark outline. One tab stop, arrows move between blocks, Enter opens.
+
+## Names and notes
+
+A name breaks, or is shortened keeping its end, only at `/`, `\` and `::`. A note has a leading Lucide icon. No shipped image.
