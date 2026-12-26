@@ -69,7 +69,7 @@ export function inflatedWarning(names: string[]): string {
     return `Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: ${names.map(code).join(', ')}.`;
 }
 
-export function isoDate(createdAt: number): string {
+function isoDate(createdAt: number): string {
     const date = new Date(createdAt);
     return Number.isNaN(date.getTime()) ? 'unknown' : date.toISOString();
 }

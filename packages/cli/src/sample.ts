@@ -63,8 +63,7 @@ function lineOf(functions: SampleFunctionRow[], index: number): SampleLine {
 
 export function sampleFacts(profile: SampleProfile, limit: number) {
     const { functions } = analyze(profile);
-    const program = functions.map((entry) => !isGarbageCollection(entry));
-    const ranked = functions.filter((_, index) => program[index]);
+    const ranked = functions.filter((entry) => !isGarbageCollection(entry));
     const garbage = functions.find(isGarbageCollection)?.self.estimatedTime ?? 0;
     const rank = (figure: (entry: SampleFunctionRow) => number): SampleLine[] =>
         top(functions, (entry) => (isGarbageCollection(entry) ? 0 : figure(entry)), ties, limit).map((index) => lineOf(functions, index));
