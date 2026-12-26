@@ -117,6 +117,24 @@ describe('run', () => {
         expect(profiles[0]).not.toContain('other');
     });
 
+    it('keeps waiting for a fork that is shutting down after Ctrl-C', async () => {
+        const options = setup(
+            'function child() {} $parent = getmypid(); if (pcntl_fork() === 0) { pcntl_async_signals(true); $stop = false; pcntl_signal(SIGINT, function () use (&$stop) { $stop = true; }); while (posix_getppid() === $parent) usleep(10000); touch("ready"); while (!$stop) usleep(10000); usleep(2000000); child(); exit; }',
+        );
+        const run = spawn(BIN, ['run', 'script.php'], { ...options, detached: true });
+        let stderr = '';
+        run.stderr.on('data', (data: Buffer) => (stderr += data.toString()));
+        const code = new Promise((done) => run.on('close', done));
+        while (!existsSync(join(options.cwd, 'ready'))) await setTimeout(20);
+        await setTimeout(300);
+        process.kill(-(run.pid ?? 0), 'SIGINT');
+        expect(await code).toBe(0);
+        const profiles = named(stderr);
+        expect(profiles).toHaveLength(2);
+        expect(profiles.filter((profile) => calls(profile)['child'] === 1)).toHaveLength(1);
+        expect(readdirSync(options.profiles)).toHaveLength(2);
+    });
+
     it('forwards SIGTERM once', async () => {
         const options = setup(
             'pcntl_async_signals(true); $n = 0; pcntl_signal(SIGTERM, function () use (&$n) { $n++; }); touch("ready"); while (!$n) usleep(10000); usleep(300000); echo $n; exit(3);',

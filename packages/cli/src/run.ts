@@ -71,7 +71,8 @@ function holders(marker: string, binary: string): number[] {
             .map(Number);
     }
     const names = [basename(binary), basename(realpathSync(binary))];
-    const { stdout } = spawnSync('/usr/sbin/lsof', ['-n', '-P', '+c0', '-Fpc', '--', marker], { encoding: 'utf8' });
+    const { stdout, signal } = spawnSync('/usr/sbin/lsof', ['-n', '-P', '+c0', '-Fpc', '--', marker], { encoding: 'utf8' });
+    if (signal) return holders(marker, binary);
     return Array.from(stdout.matchAll(/^p(\d+)\nc(.*)$/gm))
         .filter(([, , name = '']) => names.includes(name))
         .map(([, pid]) => Number(pid));
