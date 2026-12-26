@@ -13,7 +13,7 @@ JOBS = {
     "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
     "TypeScript": ("node", "make ts", TYPESCRIPT),
 }
-READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py"]
+READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py", "bin/once.py"]
 
 
 def matches(path, globs):
