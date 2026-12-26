@@ -2,7 +2,7 @@
 
 A performance profiler for PHP, and soon Node, made to be read by people and by AI assistants. It records exact call counts, time and memory for every caller and callee, on your own machine.
 
-**Status: early.** The PHP extension works and is tested. The web interface, the `report` command, the MCP server and the Node agent are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension works and is tested. The web interface, comparing profiles, the `report` command, the MCP server and the Node agent are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
@@ -42,7 +42,11 @@ CPU time of the whole process, PHP 8.6 on an Apple Silicon laptop, fastest of 11
 | Sorting and rendering orders, 1.9 million calls | +0.3% | +2.5% | +39% |
 | 2 million calls to an empty function | -0.9% | +8.7% | +67% |
 
-Differences under about 2% are noise. Tracing adds some 30 to 40 ns to a call on the call-heavy workloads, so a function called a million times looks slower than it is, while its count stays exact.
+Differences under about 2% are noise.
+
+On Linux (thread-safe PHP 8.5 in a container on the same laptop), tracing cost about +20% on PHP-Parser and +63% on the orders. That run was noisier, by up to 10% either way, so take it as an order of magnitude.
+
+Tracing adds some 30 to 40 ns to a call on macOS and 70 to 95 ns on Linux. A function called a million times therefore looks slower than it is, while its count stays exact. Measure your own machine with `make bench`.
 
 ## Why trust the numbers
 
