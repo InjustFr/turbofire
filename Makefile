@@ -12,7 +12,7 @@ IMAGE_READS := extension README.md verification/image.sh verification/fastcgi.py
 DEMO_READS := demo extension packages package.json package-lock.json tsconfig.base.json Dockerfile .dockerignore verification/demo.sh
 SANDBOX := docker run --rm --network none --user 0 --entrypoint bash -v $(CURDIR)/extension:/source:ro -v $(CURDIR)/verification/docker:/verify:ro
 
-.PHONY: extension test-extension accuracy prove bench worker test-image image image-fpm demo rules ts test-run journey qa once-accuracy once-prove once-worker once-image once-image-fpm once-demo release
+.PHONY: extension test-extension accuracy prove bench worker owner test-image image image-fpm demo rules ts test-run journey qa once-accuracy once-prove once-worker once-owner once-image once-image-fpm once-demo release
 
 extension:
 	cd extension && { [ -f Makefile ] || { phpize && ./configure --enable-turbofire; }; } >/dev/null
@@ -35,6 +35,9 @@ bench: extension
 
 worker:
 	$(SANDBOX) $(WORKER_IMAGE) /verify/worker.sh
+
+owner:
+	image=$$(printf 'FROM node:22-slim AS node\nFROM $(PHP_IMAGE)\nCOPY --from=node /usr/local/bin/node /usr/local/bin/\n' | docker build -q -) && $(SANDBOX) -v $(CURDIR)/packages:/packages:ro $$image /verify/owner.sh
 
 test-image:
 	$(SANDBOX) $(PHP_IMAGE) /verify/extension.sh
@@ -73,7 +76,7 @@ qa: rules test-run
 	+$(ONCE) ts . ':!extension' ':!verification' ':!bench' ':!docs' ':!.claude' ':!*.md'
 	+$(ONCE) test-extension extension
 	+$(ONCE) journey extension packages package.json package-lock.json tsconfig.base.json
-	$(MAKE) -j3 once-accuracy once-prove once-worker once-image once-image-fpm once-demo
+	$(MAKE) -j3 once-accuracy once-prove once-worker once-owner once-image once-image-fpm once-demo
 
 once-accuracy:
 	+$(ONCE) accuracy extension verification/accuracy.php
@@ -83,6 +86,9 @@ once-prove:
 
 once-worker:
 	+WORKER_IMAGE=$(WORKER_IMAGE) $(ONCE) worker extension verification/docker
+
+once-owner:
+	+PHP_IMAGE=$(PHP_IMAGE) $(ONCE) owner extension packages/node/src packages/cli/src packages/profile/src verification/docker/owner.sh
 
 once-image:
 	+BASE_IMAGE=$(BASE_IMAGE) $(ONCE) image $(IMAGE_READS)

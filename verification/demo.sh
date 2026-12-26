@@ -160,7 +160,7 @@ start third 23456:23456 "$name-own"
 check $? "a user that cannot read the folder is told so, in the page and the log"
 
 mkdir "$work/bound"
-docker run --rm --user "$(id -u):$(id -g)" -e TURBOFIRE_TRACE=1 -v "$work/bound:/tmp/turbofire" "$name-php" php -r 'function turbofire_own() {} turbofire_own();'
+docker run --rm --user "$(id -u):$(id -g)" -e TURBOFIRE_TRACE=1 -v "$work/bound:/tmp/turbofire" "$name-php" php -d turbofire.output_dir=/tmp/turbofire -r 'function turbofire_own() {} turbofire_own();'
 start bound "$(id -u):$(id -g)" "$work/bound"
 [ "$(status "$url/api/profiles")" = 200 ] && grep -q '"total":1' "$work/body" && ! grep -q '"error"' "$work/body"
 check $? "with the user of the host and a mounted folder, it lists its profiles"
