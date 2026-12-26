@@ -246,20 +246,35 @@ static bool tf_entering(const zend_execute_data *frame)
 			return false;
 		}
 	}
+	const zend_op *loop_end = NULL;
 	for (const zend_op *op = code->opcodes; op < code->opcodes + code->last; op++) {
 		switch (op->opcode) {
 			case ZEND_JMP:
-				if (OP_JMP_ADDR(op, op->op1) == frame->opline) return false;
+				if (OP_JMP_ADDR(op, op->op1) == frame->opline) loop_end = op;
 				break;
 			case ZEND_JMPZ:
 			case ZEND_JMPNZ:
 			case ZEND_JMPZ_EX:
 			case ZEND_JMPNZ_EX:
-				if (OP_JMP_ADDR(op, op->op2) == frame->opline) return false;
+				if (OP_JMP_ADDR(op, op->op2) == frame->opline) loop_end = op;
 				break;
 		}
 	}
-	return true;
+	if (!loop_end) {
+		return true;
+	}
+	for (uint32_t i = code->num_args; i < (uint32_t) code->last_var; i++) {
+		if (Z_TYPE_P(ZEND_CALL_VAR_NUM(frame, i)) != IS_UNDEF) {
+			return false;
+		}
+	}
+	for (const zend_op *op = frame->opline; op <= loop_end; op++) {
+		if ((op->result_type == IS_CV && EX_VAR_TO_NUM(op->result.var) >= code->num_args)
+			|| (op->opcode == ZEND_ASSIGN && op->op1_type == IS_CV && EX_VAR_TO_NUM(op->op1.var) >= code->num_args)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static void tf_take_sample(zend_turbofire_globals *g)
@@ -331,8 +346,20 @@ static bool tf_sampler_start(tf_sampler *sampler)
 	return !failed;
 }
 
+static bool tf_ini_on(const char *name, size_t length)
+{
+	zend_string *key = zend_string_init(name, length, 0);
+	zend_string *value = zend_ini_get_value(key);
+	zend_string_release(key);
+	return value && zend_ini_parse_bool(value);
+}
+
 static bool tf_jit_loses_values(void)
 {
+	if (!tf_ini_on(ZEND_STRL("opcache.enable"))
+		|| (strcmp(sapi_module.name, "cli") == 0 && !tf_ini_on(ZEND_STRL("opcache.enable_cli")))) {
+		return false;
+	}
 	const char *jit = zend_ini_string(ZEND_STRL("opcache.jit"), 0);
 	if (!jit || !zend_ini_long(ZEND_STRL("opcache.jit_buffer_size"), 0)) {
 		return false;

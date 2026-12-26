@@ -155,7 +155,6 @@ $total = hrtime(true) - $begin;
 echo json_encode(array_map(fn ($time) => $time / $total * 100, $spent));
 P;
 
-$builtin = PHP_VERSION_ID >= 80400 ? "'usleep'" : "'waits'";
 $programs = [
     'unequal shares' => ['function large() { spin(60); } function middle() { spin(30); } function small() { spin(10); } for ($i = 0; $i < 12; $i++) { timed("large", large(...)); timed("middle", middle(...)); timed("small", small(...)); }', ['large' => 'large', 'middle' => 'middle', 'small' => 'small']],
     'two callers' => ['function work(int $ms) { spin($ms); } function often() { work(70); } function rare() { work(30); } for ($i = 0; $i < 11; $i++) { timed("often", often(...)); timed("rare", rare(...)); }', ['often' => 'often>work', 'rare' => 'rare>work']],

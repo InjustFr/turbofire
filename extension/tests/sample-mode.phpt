@@ -19,8 +19,12 @@ check('no calls and no memory', array_unique(array_column($p['functions'], 3)) =
 check('no argument in the profile', !str_contains(json_encode($p), 'hidden'));
 $p = profile('', mode: 'sample');
 check('a program that ends before any sample is all outside', $p['nodes'] === [] && $p['functions'] === [] && $p['outside'][0] === $p['time'], $p);
-$p = profile('echo "ran";', ['opcache.enable_cli' => 1, 'opcache.jit' => 'function', 'opcache.jit_buffer_size' => '16M'] + (PHP_VERSION_ID < 80500 && is_file(ini_get('extension_dir') . '/opcache.so') ? ['zend_extension' => 'opcache'] : []), mode: 'sample', errors: $errors);
+$jit = ['opcache.jit' => 'function', 'opcache.jit_buffer_size' => '16M'] + (PHP_VERSION_ID < 80500 && is_file(ini_get('extension_dir') . '/opcache.so') ? ['zend_extension' => 'opcache'] : []);
+$p = profile('echo "ran";', ['opcache.enable_cli' => 1] + $jit, mode: 'sample', errors: $errors);
 check('the function JIT is refused and the program runs', $p === null && str_contains($errors, 'ran') && str_contains($errors, 'function JIT'), $errors);
+foreach (['opcache.enable_cli', 'opcache.enable'] as $off) {
+    check("the function JIT is no concern with $off=0", profile('', [$off => 0] + $jit + ['opcache.enable_cli' => 1], mode: 'sample', errors: $errors) !== null, $errors);
+}
 --EXPECT--
 ok absent mode traces
 ok empty mode traces
@@ -32,3 +36,5 @@ ok no calls and no memory
 ok no argument in the profile
 ok a program that ends before any sample is all outside
 ok the function JIT is refused and the program runs
+ok the function JIT is no concern with opcache.enable_cli=0
+ok the function JIT is no concern with opcache.enable=0

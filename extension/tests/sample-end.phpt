@@ -14,7 +14,7 @@ $ends = [
 ];
 foreach ($ends as $label => $end) {
     $p = sample("function work() { spin(100); $end } work();", ['memory_limit' => '32M'], $errors);
-    check($label, under($p, 'work') > 50 || $label === 'a destructor', [paths($p), $errors]);
+    check($label, under($p, 'work') > 50, [paths($p), $errors]);
 }
 --EXPECT--
 ok exit
