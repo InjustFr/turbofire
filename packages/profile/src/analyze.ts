@@ -82,13 +82,15 @@ const measured: Sums<Figures> = {
     },
 };
 
-const estimated: Sums<Estimate> = {
-    zero: () => ({ estimatedTime: 0, estimatedMemory: 0 }),
-    add(total, figures) {
-        total.estimatedTime += figures.estimatedTime;
-        total.estimatedMemory += figures.estimatedMemory;
-    },
-};
+function estimated(measured: boolean): Sums<Estimate> {
+    return {
+        zero: () => ({ estimatedTime: 0, estimatedMemory: measured ? 0 : null }),
+        add(total, figures) {
+            total.estimatedTime += figures.estimatedTime;
+            if (total.estimatedMemory !== null) total.estimatedMemory += figures.estimatedMemory ?? 0;
+        },
+    };
+}
 
 function mergeFunctions<E extends ProfileFunction, R extends ProfileFunction>(
     functions: E[],
@@ -231,9 +233,10 @@ function analyzeTrace({ functions, nodes }: TraceProfile): Analysis {
     return { nodes: inclusive, functions: rows };
 }
 
-function analyzeSample({ functions, nodes }: SampleProfile): SampleAnalysis {
+function analyzeSample({ functions, nodes, memoryInterval }: SampleProfile): SampleAnalysis {
+    const sums = estimated(memoryInterval !== null);
     const { rows, rowOfNode, rowOf } = mergeFunctions(functions, nodes, ({ name, file, line }): SampleFunctionRow => {
-        const figures = { self: estimated.zero(), inclusive: estimated.zero(), callers: [], callees: [] };
+        const figures = { self: sums.zero(), inclusive: sums.zero(), callers: [], callees: [] };
         return { name, file, line, calls: 0, ...figures };
     });
     functions.forEach(({ calls }, entry) => {
@@ -244,9 +247,9 @@ function analyzeSample({ functions, nodes }: SampleProfile): SampleAnalysis {
         nodes,
         rows,
         rowOfNode,
-        estimated,
+        sums,
         (index) => at(nodes, index),
-        (caller, callee) => ({ caller, callee, inclusive: estimated.zero() }),
+        (caller, callee) => ({ caller, callee, inclusive: sums.zero() }),
         () => undefined,
     );
     return { nodes: inclusive, functions: rows };

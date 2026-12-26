@@ -277,7 +277,7 @@ function described(seen: View, index: number, limit: number): string[] {
     if (!seen.perCallerCounts) {
         parts.push('A sampled profile has no call counts per caller or callee, and a link no sample caught is not in it.');
         if (seen.calls(index) === null) {
-            parts.push('This function has no call count: calls were not counted in this profile, or V8 gives none for it (async function, generator, top level, native function).');
+            parts.push('This function has no call count: calls were not counted in this profile (a sampled PHP profile never has them), or V8 gives none for it (async function, generator, top level, native function).');
         }
     }
     if (itself) {

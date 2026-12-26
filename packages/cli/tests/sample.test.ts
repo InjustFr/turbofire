@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { NODE_PROFILE } from '../../profile/tests/node-profile.ts';
+import { PHP_SAMPLE_PROFILE } from '../../profile/tests/php-profile.ts';
 import { writeSample, type SampleEntry, type SampleNode } from './profiles.ts';
 import { turbofire } from './turbofire.ts';
 
@@ -102,6 +103,19 @@ describe('report on a sampled profile', () => {
         expect(stdout).toContain('## Hottest by inclusive time');
         expect(stdout).toContain('`fib`');
         expect(stdout).not.toContain('| `(garbage collector)`');
+    });
+
+    it('says that PHP measures neither memory nor calls when it samples, and never shows 0 for them', () => {
+        const sampled = { ...(JSON.parse(PHP_SAMPLE_PROFILE) as object), droppedSamples: 3 };
+        const path = profile([], [], sampled);
+        const stdout = run([path]);
+        expect(stdout).toContain('Recording length ~12.4 ms: ~10.7 ms in functions, ~1.65 ms outside any function.');
+        expect(stdout).toContain('memory is not measured');
+        expect(stdout).toContain('record a trace instead of a sample');
+        expect(stdout).toContain('| `md5` | not counted | ~5.43 ms | ~5.43 ms | not measured |');
+        expect(stdout).toContain('Warning: 3 samples did not fit');
+        expect(stdout).not.toMatch(/garbage|idle|JavaScript|0 B|By memory|TURBOFIRE_COUNTS/);
+        expect(json(path)).toMatchObject({ estimatedMemoryBytes: null, estimatedIdleTimeNs: null, rankings: { memory: null, calls: null } });
     });
 
     it.each([[[]], [[['(garbage collector)', null, 0, null]]]] as [SampleEntry[]][])('prints no table without a function: %j', (functions) => {

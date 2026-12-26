@@ -10,12 +10,12 @@ $rounds = (int) ($argv[1] ?? 15);
 $extension = realpath(__DIR__ . '/../extension/modules/turbofire.so') ?: fail("build the extension first");
 $dir = sys_get_temp_dir() . '/turbofire-bench-' . bin2hex(random_bytes(4));
 $load = ['-d', "extension=$extension", '-d', "turbofire.output_dir=$dir"];
-$modes = ['off' => [[], []], 'installed' => [$load, []], 'armed' => [$load, ['TURBOFIRE_TRACE' => '0']], 'tracing' => [$load, ['TURBOFIRE_TRACE' => '1']]];
+$modes = ['off' => [[], []], 'installed' => [$load, []], 'armed' => [$load, ['TURBOFIRE_TRACE' => '0']], 'tracing' => [$load, ['TURBOFIRE_TRACE' => '1']], 'sampling' => [$load, ['TURBOFIRE_TRACE' => '1', 'TURBOFIRE_MODE' => 'sample']]];
 $counts = PHP_OS_FAMILY === 'Darwin';
 $run = function (string $workload, string $mode) use ($modes, $counts): ?array {
     [$options, $env] = $modes[$mode];
     $before = getrusage(1);
-    $process = proc_open([...($counts ? ['/usr/bin/time', '-l'] : []), PHP_BINARY, '-n', '-d', 'memory_limit=-1', '-d', 'opcache.enable_cli=1', '-d', 'error_reporting=0', ...$options, $workload], [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + array_diff_key(getenv(), ['TURBOFIRE_TRACE' => 1]));
+    $process = proc_open([...($counts ? ['/usr/bin/time', '-l'] : []), PHP_BINARY, '-n', '-d', 'memory_limit=-1', '-d', 'opcache.enable_cli=1', '-d', 'error_reporting=0', ...$options, $workload], [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + array_diff_key(getenv(), ['TURBOFIRE_TRACE' => 1, 'TURBOFIRE_MODE' => 1]));
     $report = stream_get_contents($pipes[2]);
     if (proc_close($process) !== 0) { return null; }
     $after = getrusage(1);
@@ -35,7 +35,13 @@ foreach (glob(__DIR__ . '/workloads/*.php') as $workload) {
         foreach ($order as $mode) { $times[$mode][] = $run($workload, $mode) ?? fail("$name failed in mode $mode"); }
     }
     $files = glob("$dir/*.json");
-    $calls = array_sum(array_column(json_decode(file_get_contents($files[0]), true)['nodes'], 2));
+    foreach ($files as $file) {
+        $profile = json_decode(file_get_contents($file), true);
+        if ($profile['mode'] === 'trace') {
+            $calls = array_sum(array_column($profile['nodes'], 2));
+            break;
+        }
+    }
     array_map(unlink(...), $files);
     printf("\n%s, %s calls\n", $name, number_format($calls));
     foreach ($times as $mode => $_) { $cpu[$mode] = min(array_column($times[$mode], 'cpu')); $instructions[$mode] = $counts ? $median(array_column($times[$mode], 'instructions')) : null; }

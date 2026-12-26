@@ -10,7 +10,7 @@ interface SampleLine {
     calls: number | null;
     estimatedSelfTimeNs: number;
     estimatedInclusiveTimeNs: number;
-    estimatedSelfMemoryBytes: number;
+    estimatedSelfMemoryBytes: number | null;
     mainCaller: { name: string | null; estimatedInclusiveTimeNs: number } | null;
 }
 
@@ -20,8 +20,8 @@ function ties(a: SampleFunctionRow, b: SampleFunctionRow): number {
     return (
         b.inclusive.estimatedTime - a.inclusive.estimatedTime ||
         b.self.estimatedTime - a.self.estimatedTime ||
-        b.inclusive.estimatedMemory - a.inclusive.estimatedMemory ||
-        b.self.estimatedMemory - a.self.estimatedMemory ||
+        (b.inclusive.estimatedMemory ?? 0) - (a.inclusive.estimatedMemory ?? 0) ||
+        (b.self.estimatedMemory ?? 0) - (a.self.estimatedMemory ?? 0) ||
         (b.calls ?? 0) - (a.calls ?? 0) ||
         byFunction(a, b)
     );
@@ -34,7 +34,7 @@ export function callersInOrder(functions: SampleFunctionRow[], callers: SampleCa
         .sort(
             (a, b) =>
                 b.inclusive.estimatedTime - a.inclusive.estimatedTime ||
-                b.inclusive.estimatedMemory - a.inclusive.estimatedMemory ||
+                (b.inclusive.estimatedMemory ?? 0) - (a.inclusive.estimatedMemory ?? 0) ||
                 byFunction(of(a), of(b)),
         );
 }
@@ -69,39 +69,44 @@ export function sampleFacts(profile: SampleProfile, limit: number, functions = a
         top(functions, (entry) => (isGarbageCollection(entry) ? 0 : figure(entry)), ties, limit).map((index) => lineOf(functions, index));
     const leftOut = (entry: SampleFunctionRow): boolean => isNodeOwn(entry) && entry.self.estimatedTime === 0;
     const leftOutCount = ranked.filter((entry) => leftOut(entry) && entry.inclusive.estimatedTime > 0).length;
+    const php = profile.runtime === 'php';
+    const allocated = profile.outside.estimatedMemory;
     const uncounted = profile.counts ? ranked.filter((entry) => entry.calls === null).length : null;
 
     const notes = [
-        `Times and memory are estimates from sampling: a time sample every ${duration(profile.timeInterval)}, and a memory sample every ${size(profile.memoryInterval)} allocated on average. A function shown at 0 was not caught by a sample, which does not mean it cost nothing.`,
+        `${profile.memoryInterval === null ? 'Times are estimates' : 'Times and memory are estimates'} from sampling: a time sample every ${duration(profile.timeInterval)}${profile.memoryInterval === null ? '; memory is not measured' : `, and a memory sample every ${size(profile.memoryInterval)} allocated on average`}. A function shown at 0 was not caught by a sample, which does not mean it cost nothing.`,
         uncounted === null
-            ? 'Calls were not counted: set TURBOFIRE_COUNTS=1 to count them.'
+            ? `Calls were not counted: ${php ? 'record a trace instead of a sample' : 'set TURBOFIRE_COUNTS=1'} to count them.`
             : `Call counts are exact, per function and not per caller. ${uncounted} of ${ranked.length} functions have no count.`,
     ];
     if (leftOutCount > 0) {
-        notes.push(`Node's own and native functions with no self time are left out of the inclusive ranking: ${leftOutCount} here.`);
+        notes.push(`${php ? 'Built-in functions' : "Node's own and native functions"} with no self time are left out of the inclusive ranking: ${leftOutCount} here.`);
     }
 
     return {
         mode: 'sample',
         ...origin(profile),
-        estimatedTimeNs: profile.estimatedTime + profile.estimatedIdle,
+        estimatedTimeNs: profile.estimatedTime + (profile.estimatedIdle ?? 0),
         estimatedFunctionTimeNs: profile.estimatedTime - profile.outside.estimatedTime - garbage,
         estimatedGarbageCollectionTimeNs: garbage,
         estimatedOutsideTimeNs: profile.outside.estimatedTime,
         estimatedIdleTimeNs: profile.estimatedIdle,
-        estimatedMemoryBytes: functions.reduce((total, entry) => total + entry.self.estimatedMemory, profile.outside.estimatedMemory),
-        estimatedOutsideMemoryBytes: profile.outside.estimatedMemory,
+        estimatedMemoryBytes: allocated === null ? null : functions.reduce((total, entry) => total + (entry.self.estimatedMemory ?? 0), allocated),
+        estimatedOutsideMemoryBytes: allocated,
         timeIntervalNs: profile.timeInterval,
         memoryIntervalBytes: profile.memoryInterval,
         functionCount: ranked.length,
         uncountedFunctionCount: uncounted,
         leftOutOfInclusiveTimeCount: leftOutCount,
         notes,
-        warnings: profile.counts ? ['Times are inflated: with counting on, V8 runs the program unoptimised.'] : [],
+        warnings: [
+            ...(profile.counts ? ['Times are inflated: with counting on, V8 runs the program unoptimised.'] : []),
+            ...(profile.droppedSamples ? [`${profile.droppedSamples} samples did not fit (limit turbofire.max_nodes): their time is counted in the closest caller that did.`] : []),
+        ],
         rankings: {
             selfTime: rank((entry) => entry.self.estimatedTime),
             inclusiveTime: rank((entry) => (leftOut(entry) ? 0 : entry.inclusive.estimatedTime)),
-            memory: rank((entry) => entry.self.estimatedMemory),
+            memory: allocated === null ? null : rank((entry) => entry.self.estimatedMemory ?? 0),
             calls: profile.counts ? rank((entry) => entry.calls ?? 0) : null,
         },
     };
@@ -127,7 +132,7 @@ export function cells({ name, file, line, calls, mainCaller: main, ...figures }:
         calls ?? 'not counted',
         time(figures.estimatedSelfTimeNs),
         time(figures.estimatedInclusiveTimeNs),
-        memory(figures.estimatedSelfMemoryBytes),
+        figures.estimatedSelfMemoryBytes === null ? 'not measured' : memory(figures.estimatedSelfMemoryBytes),
         location(file, line),
         main ? `${main.name === null ? '(outside any function)' : code(main.name)} ${time(main.estimatedInclusiveTimeNs)}` : '',
     ];
@@ -135,16 +140,25 @@ export function cells({ name, file, line, calls, mainCaller: main, ...figures }:
 
 export function sampleMarkdown(facts: SampleFacts): string {
     const { selfTime, inclusiveTime, memory: allocated } = facts.rankings;
+    const { estimatedGarbageCollectionTimeNs: garbage, estimatedIdleTimeNs: idle, estimatedMemoryBytes: bytes, estimatedOutsideMemoryBytes: outside } = facts;
+    const split = [
+        `${time(facts.estimatedFunctionTimeNs)} in functions`,
+        ...(idle === null ? [] : [`${time(garbage)} of garbage collection`]),
+        `${time(facts.estimatedOutsideTimeNs)} outside any function`,
+        ...(idle === null ? [] : [`${time(idle)} idle`]),
+    ];
     const parts = [
         '# Turbofire profile',
         identity(facts),
-        `Recording length ${time(facts.estimatedTimeNs)}: ${time(facts.estimatedFunctionTimeNs)} in functions, ${time(facts.estimatedGarbageCollectionTimeNs)} of garbage collection, ${time(facts.estimatedOutsideTimeNs)} outside any function, ${time(facts.estimatedIdleTimeNs)} idle.`,
-        `Memory allocated on the JavaScript heap ${memory(facts.estimatedMemoryBytes)}, ${memory(facts.estimatedOutsideMemoryBytes)} of it outside any function. Memory outside that heap (\`Buffer\` contents) is not included.`,
+        `Recording length ${time(facts.estimatedTimeNs)}: ${split.join(', ')}.`,
+        ...(bytes === null || outside === null
+            ? []
+            : [`Memory allocated on the JavaScript heap ${memory(bytes)}, ${memory(outside)} of it outside any function. Memory outside that heap (\`Buffer\` contents) is not included.`]),
         `${facts.functionCount} functions.`,
         ...facts.notes,
         ...facts.warnings.map((warning) => `Warning: ${warning}`),
     ];
-    if (selfTime.length + inclusiveTime.length + allocated.length === 0) parts.push('No sample landed in a function.');
+    if (selfTime.length + inclusiveTime.length + (allocated?.length ?? 0) === 0) parts.push('No sample landed in a function.');
     for (const [name, lines] of Object.entries(facts.rankings) as [keyof typeof TITLES, SampleLine[] | null][]) {
         if (lines === null || lines.length === 0) continue;
         parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table(COLUMNS, lines.map(cells)));

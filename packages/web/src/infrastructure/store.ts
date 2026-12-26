@@ -6,6 +6,7 @@ import {
     LINE_NUMBERS,
     mainCaller,
     nodeRows,
+    ProfileError,
     readProfile,
     visible,
     type Analysis,
@@ -62,7 +63,7 @@ export interface Loaded {
 function linkOf(call: Call | SampleCall, other: number | null): Link {
     return 'calls' in call
         ? { other, calls: call.calls, time: call.inclusive.time, memory: call.inclusive.peak }
-        : { other, calls: null, time: call.inclusive.estimatedTime, memory: call.inclusive.estimatedMemory };
+        : { other, calls: null, time: call.inclusive.estimatedTime, memory: call.inclusive.estimatedMemory ?? 0 };
 }
 
 function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { functions: Fn[]; mains: (Link | undefined)[]; times: Float64Array; memory: Float64Array } {
@@ -80,22 +81,23 @@ function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { f
             timePerCall: 'timePerCall' in row ? row.timePerCall : null,
             selfTime: 'time' in self ? self.time : self.estimatedTime,
             totalTime: 'time' in total ? total.time : total.estimatedTime,
-            selfMemory: 'memory' in self ? self.memory : self.estimatedMemory,
+            selfMemory: 'memory' in self ? self.memory : (self.estimatedMemory ?? 0),
             peak: sampled || !('peak' in self) ? null : self.peak,
-            memory: 'peak' in self ? self.peak : self.estimatedMemory,
-            totalMemory: 'peak' in total ? total.peak : total.estimatedMemory,
+            memory: 'peak' in self ? self.peak : (self.estimatedMemory ?? 0),
+            totalMemory: 'peak' in total ? total.peak : (total.estimatedMemory ?? 0),
             callers: row.callers.map((call) => linkOf(call, call.caller)),
             callees: row.callees.map((call) => linkOf(call, call.callee)),
         };
     });
     const nodes: (Figures | Estimate)[] = analysis.nodes;
     const times = Float64Array.from(nodes, (node) => ('time' in node ? node.time : node.estimatedTime));
-    const memory = Float64Array.from(nodes, (node) => ('peak' in node ? node.peak : node.estimatedMemory));
+    const memory = Float64Array.from(nodes, (node) => ('peak' in node ? node.peak : (node.estimatedMemory ?? 0)));
     return { functions, mains, times, memory };
 }
 
 export function load(text: string): Loaded {
     const profile: Profile = readProfile(text);
+    if (profile.mode === 'sample' && profile.memoryInterval === null) throw new ProfileError('a sampled PHP profile does not open in the interface yet, read it with turbofire report');
     const sampled = profile.mode === 'sample';
     const analysis = analyze(profile);
     const { functions, mains, times, memory } = functionsOf(analysis, sampled);
@@ -108,7 +110,7 @@ export function load(text: string): Loaded {
         runtimeVersion: visible(profile.runtimeVersion),
         createdAt: profile.createdAt,
         functionCount: functions.length,
-        memory: functions.reduce((total, fn) => total + fn.memory, profile.mode === 'trace' ? profile.outside.peak : profile.outside.estimatedMemory),
+        memory: functions.reduce((total, fn) => total + fn.memory, profile.mode === 'trace' ? profile.outside.peak : (profile.outside.estimatedMemory ?? 0)),
         calls,
     };
     const summary: Summary =

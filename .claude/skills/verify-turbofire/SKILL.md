@@ -5,7 +5,7 @@ description: Drive the Turbofire profiler the way a user does (turbofire run and
 
 # Verify Turbofire
 
-Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRACE=1`, or a web request carrying the `X-Turbofire` token, each writing one JSON profile in `turbofire.output_dir`), the Node agent (`packages/node`, loaded with `node --import`, for a script or a server) and the `turbofire` command (`run` traces a script, `report` reads a profile, `open` serves the web interface, `mcp` serves the profiles to an AI assistant).
+Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRACE=1`, or a web request carrying the `X-Turbofire` token, traced or, with `TURBOFIRE_MODE=sample` / `X-Turbofire-Mode: sample`, sampled, each writing one JSON profile in `turbofire.output_dir`), the Node agent (`packages/node`, loaded with `node --import`, for a script or a server) and the `turbofire` command (`run` traces a script, `report` reads a profile, `open` serves the web interface, `mcp` serves the profiles to an AI assistant).
 
 ## Launch
 
