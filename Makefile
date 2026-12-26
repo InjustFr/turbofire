@@ -1,12 +1,13 @@
 SHELL := /bin/bash
 JOBS ?= 4
+RELEASE_TAG ?= v$(shell date -u +%Y.%m.%d.%H%M)
 EXTENSION := $(CURDIR)/extension/modules/turbofire.so
 
 WORKER_IMAGE ?= dunglas/frankenphp:1-php8.5
 PHP_IMAGE ?= php:8.5-cli
 SANDBOX := docker run --rm --network none --user 0 --entrypoint bash -v $(CURDIR)/extension:/source:ro -v $(CURDIR)/verification/docker:/verify:ro
 
-.PHONY: extension test-extension accuracy prove bench worker test-image qa
+.PHONY: extension test-extension accuracy prove bench worker test-image rules qa release
 
 extension:
 	cd extension && { [ -f Makefile ] || { phpize && ./configure --enable-turbofire; }; } >/dev/null
@@ -31,5 +32,15 @@ worker:
 test-image:
 	$(SANDBOX) $(PHP_IMAGE) /verify/extension.sh
 
-qa: test-extension
+rules:
+	python3 bin/rules.py
+	python3 bin/ci_plan.py --self-test
+
+qa: rules test-extension
 	$(MAKE) -j3 accuracy prove worker
+
+release:
+	git fetch origin main
+	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || { echo "Check out an up-to-date main first"; exit 1; }
+	git tag $(RELEASE_TAG)
+	git push origin $(RELEASE_TAG)

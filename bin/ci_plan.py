@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+import fnmatch
+import json
+import subprocess
+import sys
+
+EXTENSION = ["extension/*", "Makefile"]
+PHPS = ["8.3-cli", "8.4-cli", "8.5-cli", "8.5-zts", "8.6-cli", "8.6-zts"]
+JOBS = {
+    **{"PHP " + php: ("docker", "make test-image PHP_IMAGE=php:" + php, EXTENSION + ["verification/docker/extension.sh"]) for php in PHPS},
+    "FrankenPHP workers": ("docker", "make worker", EXTENSION + ["verification/docker/*"]),
+    "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
+}
+READ_BY_NO_JOB = ["docs/*", "*.md", ".claude/*", "LICENSE", ".gitignore", ".editorconfig", "cliff.toml", "verification/engine.c", "verification/step.c", "verification/prove.sh", "bin/rules.py"]
+
+
+def matches(path, globs):
+    return any(fnmatch.fnmatch(path, glob) for glob in globs)
+
+
+def plan(changed):
+    known = [glob for _, _, reads in JOBS.values() for glob in reads] + READ_BY_NO_JOB
+    everything = not changed or not all(matches(path, known) for path in changed)
+    chosen = {name: job for name, job in JOBS.items() if everything or any(matches(path, job[2]) for path in changed)}
+    return {"test": list(chosen), "jobs": {name: {"stack": stack, "run": run} for name, (stack, run, _) in chosen.items()}}
+
+
+def self_test():
+    assert plan(["README.md", "docs/guides/frontend.md"])["test"] == []
+    assert plan(["extension/engine.h"])["test"] == list(JOBS)
+    assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]
+    assert plan(["verification/step.c"])["test"] == []
+    assert plan(["a-new-file.ts"])["test"] == list(JOBS)
+    assert plan([])["test"] == list(JOBS)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        sys.exit()
+    base = sys.argv[1] if len(sys.argv) > 1 else ""
+    diff = ["git", "diff", "--name-only", "--no-renames", base, "HEAD"]
+    changed = subprocess.run(diff, check=True, capture_output=True, text=True).stdout.splitlines() if base else []
+    for key, value in plan(changed).items():
+        print("%s=%s" % (key, json.dumps(value)))

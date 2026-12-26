@@ -1,7 +1,13 @@
 <?php
 declare(strict_types=1);
+
+function fail(string $reason): never
+{
+    fwrite(STDERR, "$reason\n");
+    exit(1);
+}
 $rounds = (int) ($argv[1] ?? 15);
-$extension = realpath(__DIR__ . '/../extension/modules/turbofire.so') ?: exit("build the extension first\n");
+$extension = realpath(__DIR__ . '/../extension/modules/turbofire.so') ?: fail("build the extension first");
 $dir = sys_get_temp_dir() . '/turbofire-bench-' . bin2hex(random_bytes(4));
 $load = ['-d', "extension=$extension", '-d', "turbofire.output_dir=$dir"];
 $modes = ['off' => [[], []], 'installed' => [$load, []], 'armed' => [$load, ['TURBOFIRE_TRACE' => '0']], 'tracing' => [$load, ['TURBOFIRE_TRACE' => '1']]];
@@ -26,7 +32,7 @@ foreach (glob(__DIR__ . '/workloads/*.php') as $workload) {
     for ($i = 0; $i < $rounds; $i++) {
         $order = array_keys($modes);
         shuffle($order);
-        foreach ($order as $mode) { $times[$mode][] = $run($workload, $mode) ?? exit("$name failed in mode $mode\n"); }
+        foreach ($order as $mode) { $times[$mode][] = $run($workload, $mode) ?? fail("$name failed in mode $mode"); }
     }
     $files = glob("$dir/*.json");
     $calls = array_sum(array_column(json_decode(file_get_contents($files[0]), true)['nodes'], 2));

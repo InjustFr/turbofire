@@ -1,9 +1,15 @@
 <?php
 declare(strict_types=1);
 
+function fail(string $reason): never
+{
+    fwrite(STDERR, "$reason\n");
+    exit(1);
+}
+
 const FUNCTIONS = 6;
 [$programs, $seed] = [(int) ($argv[1] ?? 40), (int) ($argv[2] ?? 1)];
-$extension = realpath(__DIR__ . '/../extension/modules/turbofire.so') ?: exit("build the extension first\n");
+$extension = realpath(__DIR__ . '/../extension/modules/turbofire.so') ?: fail("build the extension first");
 
 function body(int $depth, array $path, array &$truth, int &$budget): string
 {
@@ -35,7 +41,7 @@ function run(string $script, string $extension, bool $trace, string $dir): strin
 {
     $process = proc_open([PHP_BINARY, '-n', '-d', "extension=$extension", '-d', "turbofire.output_dir=$dir", $script], [1 => ['pipe', 'w']], $pipes, null, ['TURBOFIRE_TRACE' => $trace ? '1' : '0']);
     $output = stream_get_contents($pipes[1]);
-    proc_close($process) === 0 || exit("program failed: $script\n$output\n");
+    proc_close($process) === 0 || fail("program failed: $script\n$output");
     return $output;
 }
 
