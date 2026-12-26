@@ -8,4 +8,4 @@ php -n -r 'echo PHP_VERSION, PHP_ZTS ? " ZTS" : " NTS", "\n";'
 NO_INTERACTION=1 php run-tests.php -n -q -j4 -d extension=/build/modules/turbofire.so tests > /tmp/tests.log 2>&1 || true
 grep -E "^(FAIL|Tests (passed|failed|skipped))" /tmp/tests.log
 find tests -name '*.diff' -exec cat {} +
-! grep -q "^FAIL" /tmp/tests.log
+grep -q "^Tests passed *: *[1-9]" /tmp/tests.log && ! grep -q "^FAIL" /tmp/tests.log
