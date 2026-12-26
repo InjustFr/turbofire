@@ -121,6 +121,7 @@ export const en = {
         functions: 'Functions',
         newGone: 'New functions: {added}. Gone functions: {gone}.',
         nothing: 'Nothing differs between these two profiles.',
+        noneDiffers: 'No function differs.',
         show: 'Show',
         all: 'All differences',
         new: 'New only',

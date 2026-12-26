@@ -82,7 +82,7 @@ export interface Station {
 }
 
 export interface Branch {
-    from: number;
+    from: number | null;
     id: number;
     name: string;
     time: number;

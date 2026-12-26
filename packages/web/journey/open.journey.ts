@@ -135,6 +135,7 @@ test('the same path with the keyboard only', async ({ page }) => {
     await press(page, 'matches', 'link', 'tbody');
     await expect(page.locator('.detail__callers')).toContainText('priceFor');
     await press(page, 'Compare', 'link');
+    const keys = await page.context().newCDPSession(page);
     for (const [label, path] of [
         ['Before', before],
         ['After', after],
@@ -144,7 +145,14 @@ test('the same path with the keyboard only', async ({ page }) => {
             await page.keyboard.press('Tab');
         }
         await expect(select).toBeFocused();
-        await select.selectOption(basename(path));
+        const wanted = basename(path);
+        const initial = (await select.locator(`option[value="${wanted}"]`).textContent())?.trim()[0] ?? '';
+        for (let step = 0; step < 10 && (await select.inputValue()) !== wanted; step++) {
+            await keys.send('Input.dispatchKeyEvent', { type: 'keyDown', key: initial, text: initial });
+            await keys.send('Input.dispatchKeyEvent', { type: 'keyUp', key: initial });
+        }
+        await expect(select).toHaveValue(wanted);
+        await expect(select).toBeFocused();
     }
     await compared(page);
 });

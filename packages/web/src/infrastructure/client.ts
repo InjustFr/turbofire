@@ -20,10 +20,18 @@ function start(): Worker {
         else call?.resolve(data.value as never);
     };
     started.onerror = () => {
-        for (const call of waiting.values()) call.reject(new LoadError({ code: 'crashed', reason: '' }));
+        const calls = [...waiting.values()];
         waiting.clear();
         started.terminate();
         worker = undefined;
+        void fetch('/', { method: 'HEAD' })
+            .then(
+                () => 'crashed' as const,
+                () => 'unreachable' as const,
+            )
+            .then((code) => {
+                for (const call of calls) call.reject(new LoadError({ code, reason: '' }));
+            });
     };
     return started;
 }

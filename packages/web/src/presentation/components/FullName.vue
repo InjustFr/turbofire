@@ -35,10 +35,11 @@ const short = computed(() => keepEnd(props.text, props.max));
 .name--link {
     color: inherit;
     text-decoration: underline;
-    text-decoration-color: var(--rule);
     text-underline-offset: 0.2rem;
 }
+</style>
 
+<style>
 .name__full {
     max-width: min(40rem, 90vw);
     padding: var(--space-8) var(--space-12);

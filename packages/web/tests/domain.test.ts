@@ -73,6 +73,13 @@ describe('the route', () => {
         expect(route(functions, [0, 1], 'main', 100).stations.map((station) => station.name)).toEqual(['main', 'a']);
     });
 
+    it('draws the other roots as branches of the script or request', () => {
+        const root = (name: string, time: number) => fn(name, { callers: [by(null, 1, time)], totalTime: time });
+        const found = route([root('a', 50), root('b', 45), root('c', 1)], [0], 'GET /', 100);
+        expect(found.branches).toEqual([{ from: null, id: 1, name: 'b', time: 45, calls: 1, into: 45 }]);
+        expect(found.others).toBe(1);
+    });
+
     it('folds the middle of more than six stations', () => {
         expect(fold([1, 2, 3, 4, 5, 6]).folded).toEqual([]);
         expect(fold([1, 2, 3, 4, 5, 6, 7, 8])).toEqual({ head: [1, 2], folded: [3, 4, 5], tail: [6, 7, 8] });

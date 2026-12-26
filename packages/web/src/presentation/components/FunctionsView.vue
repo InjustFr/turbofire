@@ -29,6 +29,13 @@ watchEffect(() => {
     if (data.value) reading.value = data.value.summary;
 });
 
+const field = ref<HTMLInputElement>();
+
+function clear(): void {
+    field.value?.focus();
+    void address.change({ q: null });
+}
+
 function typed(): void {
     void address.change({ q: search.value, page: null }, address.text('q') !== '');
 }
@@ -42,14 +49,14 @@ function typed(): void {
         <p class="functions__search">
             <label>
                 {{ t('table.search') }}
-                <input v-model="search" class="input" type="search" @input="typed" />
+                <input ref="field" v-model="search" class="input" type="search" @input="typed" />
             </label>
             <span role="status">{{ t('table.found', { count: count(data.table.total) }, data.table.total) }}</span>
         </p>
         <p v-if="data.table.total === 0 && data.summary.functionCount === 0">{{ t('say.empty') }}</p>
         <p v-else-if="data.table.total === 0">
             {{ t('table.none') }}
-            <button type="button" class="button" @click="address.change({ q: null })">{{ t('table.clear') }}</button>
+            <button type="button" class="button" @click="clear">{{ t('table.clear') }}</button>
         </p>
         <template v-else>
             <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="null" />

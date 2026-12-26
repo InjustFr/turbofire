@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { serve } from '../src/open.ts';
+import { listing, serve } from '../src/open.ts';
 import { writeProfile } from './profiles.ts';
 import { turbofire } from './turbofire.ts';
 
@@ -86,6 +86,28 @@ describe('the server of open', () => {
         expect(answer.status).toBeGreaterThanOrEqual(400);
         expect(answer.body).not.toContain('secret"');
         expect(answer.body).not.toBe('secret');
+    });
+});
+
+describe('the list of open', () => {
+    const write = (name: string) => writeProfile(join(root, name), [['f', null, 0]], [[-1, 0, 1, 5, 0, 0]]);
+
+    it('says a profile with a cut end is broken', () => {
+        mkdirSync(join(root, 'cut'));
+        const path = write('cut');
+        writeFileSync(path, readFileSync(path, 'utf8').slice(0, -10));
+        expect(listing(join(root, 'cut')).profiles[0]).toHaveProperty('error', 'not valid JSON');
+    });
+
+    it('keeps the given profile beyond the 100 most recent', () => {
+        mkdirSync(join(root, 'many'));
+        const old = write('many');
+        utimesSync(old, 1, 1);
+        for (let index = 0; index < 101; index++) write('many');
+        expect(listing(join(root, 'many')).profiles).toHaveLength(100);
+        const found = listing(join(root, 'many'), old.slice(join(root, 'many').length + 1));
+        expect([found.total, found.profiles.length]).toEqual([102, 101]);
+        expect(found.profiles.map((entry) => join(root, 'many', entry.name))).toContain(old);
     });
 });
 

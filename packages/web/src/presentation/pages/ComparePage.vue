@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { visible } from '@turbofire/profile';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { keepEnd } from '../../domain/format.ts';
@@ -20,8 +21,8 @@ const choices = computed(() => {
     const known = new Set(listed.map((entry) => entry.name));
     const others = [before.value, after.value, address.profile.value].filter((name) => name !== '' && !known.has(name));
     return [
-        ...listed.map((entry) => ({ name: entry.name, text: `${keepEnd(entry.label ?? entry.name, 32)}, ${date(entry.createdAt ?? 0)}` })),
-        ...[...new Set(others)].map((name) => ({ name, text: name })),
+        ...listed.map((entry) => ({ name: entry.name, text: `${keepEnd(entry.label ?? entry.file, 32)}, ${date(entry.createdAt ?? 0)}` })),
+        ...[...new Set(others)].map((name) => ({ name, text: visible(name) })),
     ];
 });
 
@@ -34,7 +35,7 @@ function choose(side: 'before' | 'after', event: Event): void {
     <LoadState v-if="!data" :loading="loading" :failure="failure" @retry="retry" />
     <section v-else class="compare">
         <h1 class="compare__title">{{ t('compare.title') }}</h1>
-        <p v-if="data.total < 2">{{ t('compare.one') }}</p>
+        <p v-if="choices.length < 2">{{ t('compare.one') }}</p>
         <template v-else>
             <div class="compare__choice">
                 <label v-for="side in ['before', 'after'] as const" :key="side" class="compare__side">

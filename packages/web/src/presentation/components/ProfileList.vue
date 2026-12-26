@@ -38,7 +38,7 @@ const columns = computed<Column[]>(() => [
                 <template #cell="{ row, column }">
                     <template v-if="column.key === 'name'">
                         <strong>
-                            <FullName :text="row.label ?? row.name" :to="address.to('/overview', { profile: row.name })" />
+                            <FullName :text="row.label ?? row.file" :to="address.to('/overview', { profile: row.name })" />
                         </strong>
                         <small class="list__file">
                             <FullName :text="row.file" />

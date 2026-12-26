@@ -3,7 +3,7 @@ import { analyze, inflated, mainCaller, ProfileError, readProfile, type Function
 import { code, markdown } from './markdown.ts';
 import { shorten, visible } from './text.ts';
 
-const LARGEST_FILE = 128 * 1024 * 1024;
+export const LARGEST_FILE = 128 * 1024 * 1024;
 
 export interface Line {
     name: string;
@@ -132,7 +132,7 @@ function loadTrace(path: string): TraceProfile {
     return profile;
 }
 
-const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
+export const REASONS: Partial<Record<string, string>> = { ENOENT: 'no such file', EACCES: 'permission denied' };
 
 export function unreadable(path: string, error: unknown): number {
     const { code, message } = error as NodeJS.ErrnoException;

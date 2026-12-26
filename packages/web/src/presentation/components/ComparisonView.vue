@@ -105,7 +105,9 @@ function retry(): void {
         <ul class="notes">
             <li v-for="note in notes" :key="note">{{ note }}</li>
         </ul>
-        <p v-if="data.differing === 0" class="nothing">{{ t('compare.nothing') }}</p>
+        <p v-if="data.differing === 0" class="nothing">
+            {{ t(data.time.difference === 0 && data.peakMemory.difference === 0 ? 'compare.nothing' : 'compare.noneDiffers') }}
+        </p>
         <DifferenceDetail v-else-if="address.number('fn') !== null" :before="before" :after="after" />
         <template v-else>
             <fieldset class="only">

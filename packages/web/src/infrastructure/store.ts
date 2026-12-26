@@ -164,10 +164,13 @@ export function overview(loaded: Loaded, key: SortKey, direction: Direction): Ov
     const { summary, functions, mains } = loaded;
     const facts = sentence(functions, summary.time, summary.outside, (id) => mains[id]);
     const rows = table(loaded, key, direction, '', 1, 10);
-    const listed = new Set([...rows.rows.map((row) => row.id), ...(facts.target ? [facts.target.id] : [])]);
     const names = summary.sampled
         ? []
-        : [...listed].map((id) => functions[id] as Fn).filter((fn) => inflated(fn.calls ?? 0, fn.selfTime)).map((fn) => fn.name);
+        : functions
+              .filter((fn) => inflated(fn.calls ?? 0, fn.selfTime))
+              .sort((a, b) => (b.calls ?? 0) - (a.calls ?? 0))
+              .slice(0, 10)
+              .map((fn) => fn.name);
     return { summary, sentence: facts, route: routeTo(loaded, facts.target?.id ?? null), table: rows, inflated: names };
 }
 

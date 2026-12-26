@@ -54,12 +54,19 @@ export function route(functions: Fn[], ids: number[], origin: string, total: num
         stations.push({ id, name, time: totalTime, calls, into });
     });
     const shown = new Set(ids);
-    const leaving = new Map<number, { from: number; time: number; calls: number | null }>();
+    const leaving = new Map<number, { from: number | null; time: number; calls: number | null }>();
     for (const from of ids) {
         for (const { other, time, calls } of (functions[from] as Fn).callees) {
             if (other === null || shown.has(other) || time <= (leaving.get(other)?.time ?? 0)) continue;
             leaving.set(other, { from, time, calls });
         }
+    }
+    if (stations[0]?.id === null) {
+        functions.forEach(({ callers }, id) => {
+            const link = callers.find((call) => call.other === null);
+            if (!link || shown.has(id) || link.time <= (leaving.get(id)?.time ?? 0)) return;
+            leaving.set(id, { from: null, time: link.time, calls: link.calls });
+        });
     }
     const branches: Branch[] = [...leaving]
         .filter(([, { time }]) => time >= total * BRANCH_SHARE)

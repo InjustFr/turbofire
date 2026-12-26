@@ -2,10 +2,14 @@
 import { useI18n } from 'vue-i18n';
 import { useFormat } from '../useFormat.ts';
 
-defineProps<{ page: number; pages: number }>();
+const props = defineProps<{ page: number; pages: number }>();
 const emit = defineEmits<{ go: [page: number] }>();
 const { t } = useI18n();
 const { count } = useFormat();
+
+function go(page: number): void {
+    if (page >= 1 && page <= props.pages && page !== props.page) emit('go', page);
+}
 
 function typed(event: Event): void {
     const value = Number((event.target as HTMLInputElement).value);
@@ -15,15 +19,15 @@ function typed(event: Event): void {
 
 <template>
     <nav v-if="pages > 1" class="pager" :aria-label="t('pager.label')">
-        <button type="button" class="button" :disabled="page === 1" @click="emit('go', 1)">{{ t('pager.first') }}</button>
-        <button type="button" class="button" :disabled="page === 1" @click="emit('go', page - 1)">{{ t('pager.previous') }}</button>
+        <button type="button" class="button" :aria-disabled="page === 1" @click="go(1)">{{ t('pager.first') }}</button>
+        <button type="button" class="button" :aria-disabled="page === 1" @click="go(page - 1)">{{ t('pager.previous') }}</button>
         <label class="pager__place">
             {{ t('pager.page') }}
             <input class="input pager__input" type="number" min="1" :max="pages" :value="page" @change="typed" />
             {{ t('pager.of', { count: count(pages) }) }}
         </label>
-        <button type="button" class="button" :disabled="page === pages" @click="emit('go', page + 1)">{{ t('pager.next') }}</button>
-        <button type="button" class="button" :disabled="page === pages" @click="emit('go', pages)">{{ t('pager.last') }}</button>
+        <button type="button" class="button" :aria-disabled="page === pages" @click="go(page + 1)">{{ t('pager.next') }}</button>
+        <button type="button" class="button" :aria-disabled="page === pages" @click="go(pages)">{{ t('pager.last') }}</button>
     </nav>
 </template>
 

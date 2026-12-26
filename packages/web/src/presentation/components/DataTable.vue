@@ -41,7 +41,7 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
                             {{ column.label }}
                             <ArrowUp v-if="sort === column.key && direction === 'asc'" class="table__icon" aria-hidden="true" />
                             <ArrowDown v-else-if="sort === column.key" class="table__icon" aria-hidden="true" />
-                            <ArrowUpDown v-else class="table__icon table__icon--idle" aria-hidden="true" />
+                            <ArrowUpDown v-else class="table__icon" aria-hidden="true" />
                         </button>
                         <template v-else>{{ column.label }}</template>
                     </th>
@@ -113,10 +113,6 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
     height: 1rem;
 }
 
-.table__icon--idle {
-    opacity: 0.5;
-}
-
 .table__cell {
     padding: var(--space-8) var(--space-12);
     border-bottom: 0.0625rem solid var(--rule);
@@ -137,6 +133,10 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 }
 
 @media (width < 48rem) {
+    .table__head {
+        white-space: normal;
+    }
+
     .table__head,
     .table__cell {
         padding-inline: var(--space-8);

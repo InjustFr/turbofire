@@ -4,7 +4,12 @@ import { RouterLink } from 'vue-router';
 import type { Failure } from '../../domain/model.ts';
 
 defineProps<{ loading: boolean; failure: Failure | undefined }>();
-defineEmits<{ retry: [] }>();
+const emit = defineEmits<{ retry: [] }>();
+
+function retry(): void {
+    document.getElementById('content')?.focus();
+    emit('retry');
+}
 const { t } = useI18n();
 </script>
 
@@ -13,7 +18,7 @@ const { t } = useI18n();
         <h1 class="state__title">{{ t(`state.${failure.code}`) }}</h1>
         <p v-if="failure.reason" class="state__reason">{{ failure.reason }}</p>
         <p class="state__actions">
-            <button type="button" class="button" @click="$emit('retry')">{{ t('state.retry') }}</button>
+            <button type="button" class="button" @click="retry">{{ t('state.retry') }}</button>
             <RouterLink :to="{ path: '/' }">{{ t('state.back') }}</RouterLink>
         </p>
     </div>

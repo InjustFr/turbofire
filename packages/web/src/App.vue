@@ -21,7 +21,7 @@ const tabs = computed(() => {
 });
 
 watch(
-    () => [route.path, address.profile.value, address.text('fn'), address.text('before'), address.text('after')].join('\n'),
+    () => [route.path, address.profile.value, address.text('fn')].join('\n'),
     async () => {
         await nextTick();
         main.value?.focus();

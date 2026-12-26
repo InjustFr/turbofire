@@ -123,6 +123,7 @@ export const fr: Messages = {
         functions: 'Fonctions',
         newGone: 'Fonctions nouvelles : {added}. Fonctions disparues : {gone}.',
         nothing: 'Rien ne diffère entre ces deux profils.',
+        noneDiffers: 'Aucune fonction ne diffère.',
         show: 'Afficher',
         all: 'Toutes les différences',
         new: 'Nouvelles seulement',
