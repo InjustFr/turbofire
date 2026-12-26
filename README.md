@@ -93,7 +93,7 @@ A time difference marked "noise?" is under a quarter of the smaller value or und
 - Call count differences are **exact**, unless a profile dropped calls, which is said.
 - Time differences are **not**: they come from two single runs. A difference under a quarter of the smaller value, or under a hundredth of the larger total time, is marked `noise?` and left out of the time rankings. Larger ones can be noise too, above all on a busy machine: run each version several times before concluding.
 - Functions are matched by name and file, so lines added above them change nothing. Closures of one function share their name and are compared as one group. A renamed or moved function shows as gone and new.
-- Both profiles must come from the same runtime. Sampled Node profiles cannot be compared yet.
+- Both profiles must come from the same runtime. Sampled profiles cannot be compared yet.
 
 ### Web interface
 
