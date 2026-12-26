@@ -2,7 +2,7 @@
 
 A performance profiler for PHP and Node, made to be read by people and by AI assistants, on your own machine. For PHP it records exact call counts, time and memory for every caller and callee. For Node it estimates time and memory by sampling, and can count calls per function.
 
-**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands work from a clone of this repository. The web interface, comparing profiles and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
+**Status: early.** The PHP extension and the Node agent work and are tested. The `run` and `report` commands, comparing two PHP profiles included, work from a clone of this repository. The web interface and the MCP server are [planned](https://github.com/InjustFr/turbofire/issues).
 
 ## Use it
 
@@ -48,6 +48,52 @@ Call counts are exact. Times come from tracing, which adds a small cost to each 
 | `Order::{closure:Order::total():5}` | 1316520 | 41.9 ns | 55.2 ms | 55.2 ms | 0 B | 0 B | `/app/orders.php:5` | `array_map` ×1316520 |
 | `array_map` | 109710 | 982 ns | 52.5 ms | 108 ms | 39.3 MB | 0 B | built in | `Order::total` ×109710 |
 ```
+
+`report --compare <before> <after>` says what a change did between two PHP profiles: totals, then the functions whose self time, inclusive time, memory and calls differ the most, each with the figures before, after and their difference, and the caller whose number of calls changed the most. It takes `--json` and `--limit` too.
+
+```sh
+npx turbofire report --compare /tmp/turbofire/before.json /tmp/turbofire/after.json
+```
+
+An example where the second script renders twice as often, cut to two lines of one ranking:
+
+```markdown
+# Turbofire comparison
+
+- Before: `/app/orders.php`, `php` `8.6.1`, 2026-12-26T17:38:40.353Z
+- After: `/app/orders.php`, `php` `8.6.1`, 2026-12-26T17:38:40.799Z
+
+|  | Before | After | Difference |
+| --- | --- | --- | --- |
+| Total time | 190 ms | 357 ms | +167 ms |
+| Peak memory | 6.78 MB | 6.78 MB | +272 B |
+| Total calls | 1895531 | 3791061 | +1895530 |
+| Functions | 16 | 16 | 0 |
+
+New functions: 0. Gone functions: 0.
+
+Warning: Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: `Order::{closure:Order::total()}`, `array_map`.
+
+Neither profile dropped calls, so call count differences are exact.
+
+Times come from two single runs: differences between them can be noise, so run each version several times before concluding. Tracing adds a small cost to each call.
+
+A time difference marked "noise?" is under a quarter of the smaller value or under a hundredth of the larger total time.
+
+## Self time differences
+
+2 of 16 functions that differ are shown. 7 left out: their difference is small and may be noise.
+
+| Function | Calls | Self | Inclusive | Time/call | Self net memory | Self peak growth | Location | Caller |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Order::{closure:Order::total()}` | 1316520 → 2633040 (+1316520) | 50.4 ms → 95.7 ms (+45.3 ms) | 50.4 ms → 95.7 ms (+45.3 ms) | 38.3 ns → 36.4 ns (-1.92 ns) | 0 B → 0 B (0 B) | 0 B → 0 B (0 B) | `/app/orders.php:7` | `array_map`: calls 1316520 → 2633040 (+1316520), inclusive 50.4 ms → 95.7 ms (+45.3 ms) |
+| `array_map` | 109710 → 219420 (+109710) | 49.5 ms → 91.8 ms (+42.4 ms) | 99.9 ms → 188 ms (+87.7 ms) | 910 ns → 855 ns (-55.5 ns) | 39.3 MB → 78.7 MB (+39.3 MB) | 0 B → 0 B (0 B) | built in | `Order::total`: calls 109710 → 219420 (+109710), inclusive 99.9 ms → 188 ms (+87.7 ms) |
+```
+
+- Call count differences are **exact**, unless a profile dropped calls, which is said.
+- Time differences are **not**: they come from two single runs. A difference under a quarter of the smaller value, or under a hundredth of the larger total time, is marked `noise?` and left out of the time rankings. Larger ones can be noise too, above all on a busy machine: run each version several times before concluding.
+- Functions are matched by name and file, so lines added above them change nothing. Closures of one function share their name and are compared as one group. A renamed or moved function shows as gone and new.
+- Both profiles must come from the same runtime. Sampled Node profiles cannot be compared yet.
 
 Without Node, set an environment variable:
 

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { writeProfile, type Entry, type Node } from './profiles.ts';
 import { BIN, turbofire } from './turbofire.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'turbofire-report-'));
@@ -10,33 +11,7 @@ afterAll(() => {
     rmSync(folder, { recursive: true, force: true });
 });
 
-type Entry = [string, string | null, number];
-type Node = [number, number, number, number, number, number];
-
-let written = 0;
-function profile(functions: Entry[], nodes: Node[], header: object = {}): string {
-    const path = join(folder, `${written++}.json`);
-    const time = nodes.reduce((total, node) => total + node[3], 0);
-    writeFileSync(
-        path,
-        JSON.stringify({
-            format: 'turbofire/1',
-            runtime: 'php',
-            runtimeVersion: '8.6.1',
-            mode: 'trace',
-            createdAt: 0,
-            label: '/app/run.php',
-            time,
-            peakMemory: 2048,
-            droppedCalls: 0,
-            outside: [0, 0, 0],
-            functions,
-            nodes,
-            ...header,
-        }),
-    );
-    return path;
-}
+const profile = (functions: Entry[], nodes: Node[], header?: object): string => writeProfile(folder, functions, nodes, header);
 
 function json(args: string[]): Record<string, never> {
     const { stdout, stderr, status } = turbofire(['report', ...args, '--json']);
@@ -181,6 +156,7 @@ describe('usage', () => {
             expect([status, stderr]).toEqual([0, '']);
             expect(stdout).toContain('turbofire run <script.php> [args]');
             expect(stdout).toContain('--limit <n>');
+            expect(stdout).toContain('turbofire report --compare <before> <after>');
         }
     });
 
@@ -192,6 +168,11 @@ describe('usage', () => {
         [['run', '--fast', 'a.php']],
         [['report']],
         [['report', 'a', 'b']],
+        [['report', '--compare']],
+        [['report', '--compare', 'a']],
+        [['report', 'a', '--compare']],
+        [['report', '--compare', 'a', 'b', 'c']],
+        [['report', '--compare', 'a', 'b', '--limit', '0']],
         [['report', 'a', '--colour']],
         [['report', 'a', '--limit', '0']],
         [['report', 'a', '--limit', '1.5']],

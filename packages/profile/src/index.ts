@@ -8,6 +8,15 @@ export {
     type SampleFunctionRow,
 } from './analyze.ts';
 export {
+    compare,
+    type CallerChange,
+    type Change,
+    type Comparison,
+    type FunctionChange,
+    type Status,
+    type TimeChange,
+} from './compare.ts';
+export {
     ProfileError,
     readProfile,
     type Estimate,
