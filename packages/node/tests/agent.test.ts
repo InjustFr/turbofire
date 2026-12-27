@@ -225,6 +225,28 @@ describe('the lines of the own time', () => {
         expect(profile.lines).toEqual([[0, 1, [[line + 1, 1, false, null]]]]);
     });
 
+    it.each([1, 2])('reads a stripped TypeScript file though V8 appended its address %i times', (appended) => {
+        const url = 'file:///app.ts';
+        const listed = new Map();
+        const length = text.length + `\n\n//# sourceURL=${url}`.length * appended;
+        listFunctions(listed, [{ scriptId: '7', url, functions: [{ functionName: '', ranges: [{ startOffset: 0, endOffset: length, count: 1 }] }, range('primes', 3, 4)] }]);
+        const profile = buildProfile({
+            cpu: {
+                nodes: [{ id: 1, callFrame: frame('(root)', 0), children: [2] }, { id: 2, callFrame: { ...frame('handler', 5), url }, hitCount: 2, positionTicks: [{ line: 530, ticks: 1 }, { line: 3, ticks: 1 }], children: [] }],
+                samples: [2],
+                timeDeltas: [1000],
+                startTime: 0,
+                endTime: 1000,
+            },
+            heap: { head: { id: 1, callFrame: frame('(root)', 0), selfSize: 0, children: [] } },
+            coverage: null,
+            source: () => text,
+            listed,
+        }) as unknown as { lines: unknown };
+
+        expect(profile.lines).toEqual([[0, 2, [[3, 1, true, ['primes', 3]], [530, 1, true, null]]]]);
+    });
+
     it('takes no end from a list of breakpoints V8 has cut short', () => {
         const session = new Session();
         session.connect();

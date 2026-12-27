@@ -6,6 +6,7 @@ const AGENT = new URL('.', import.meta.url).href;
 const AGENT_PATH = fileURLToPath(AGENT);
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
 const LINES_KEPT = 5;
+const TYPESCRIPT = /\.[cm]?ts$/;
 const RESUMABLE = /^(async\b|\*|function(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/.*[\n\r\u2028\u2029])*\*)/;
 
 const isAgent = (url) => url.startsWith(AGENT) || url.startsWith(AGENT_PATH);
@@ -177,7 +178,7 @@ function displayName(name, file, line, topLevel) {
 export function listFunctions(listed, coverage) {
     for (const { scriptId, url, functions } of coverage) {
         if (url.startsWith('wasm:') || isAgent(url) || filePath(url) === null) continue;
-        const known = listed.get(scriptId) ?? { ranges: new Map() };
+        const known = listed.get(scriptId) ?? { url, ranges: new Map() };
         functions.forEach(({ functionName: name, ranges: [{ startOffset: start, endOffset: end }] }, index) => {
             const topLevel = index === 0 && name === '' && start === 0;
             if (topLevel) known.length = end;
@@ -193,6 +194,12 @@ function readText(text) {
     return { starts, length: starts.length - (starts.at(-1) === text.length ? 1 : 0) };
 }
 
+function compiledFrom(script, file, text) {
+    const added = (script?.length ?? text.length) - text.length;
+    if (added === 0) return true;
+    return added > 0 && TYPESCRIPT.test(file) && added % `\n\n//# sourceURL=${script.url}`.length === 0;
+}
+
 function readScript(scriptId, file, frames, { source, listed, lastLine }) {
     const text = source(scriptId, file);
     const script = listed.get(scriptId);
@@ -200,7 +207,7 @@ function readScript(scriptId, file, frames, { source, listed, lastLine }) {
     const read = readText(text);
     const same =
         text !== null &&
-        (script?.length ?? text.length) === text.length &&
+        compiledFrom(script, file, text) &&
         ranges.every(({ end }) => end <= text.length) &&
         frames.every(({ lineNumber }) => lineNumber < Number(read.length));
     const { starts, length } = same ? read : readText(null);
