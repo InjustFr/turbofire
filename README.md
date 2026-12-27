@@ -249,6 +249,7 @@ What a Node profile is and is not:
 - Waiting (timers, network, `await`) is reported apart, as idle time, and charged to no function.
 - Memory is what was allocated on the JavaScript heap. `Buffer` contents and other native memory are not in it.
 - Call counts are exact but per function, not per caller, and absent for `async` functions, generators, the top level of a file and Node's own functions. While counting, V8 runs the program unoptimised, so **times are inflated**.
+- Starting a recording makes V8 discard its optimised code and stop inlining, so that a function inlined into its caller is not charged to it. Until `/stop` the program is slower, and the recording includes the warm-up: code that makes many calls to small functions can be several times slower, which **inflates the share of those functions**. On Node 24, some of that code can stay slower after `/stop`, until the program restarts. When the program collects its own coverage (`NODE_V8_COVERAGE`), neither is done, and a function, already hot or not, may still be charged to its caller.
 - A server recording includes, under Node's own functions, the work Node does to receive `/start` and `/stop`, so even an idle server shows some.
 - Only the main thread is recorded; worker threads run normally. A forked process writes its own profile.
 - A long recording grows in memory, and `/stop` blocks the event loop while it writes.

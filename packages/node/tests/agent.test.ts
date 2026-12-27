@@ -68,6 +68,13 @@ function median(values: number[]): number {
     return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
 }
 
+function calls(coverage: string, script: string, name: string): number | undefined {
+    type Report = { result: { url: string; functions: { functionName: string; ranges: { count: number }[] }[] }[] };
+    const scripts = files(coverage).flatMap((file) => (JSON.parse(readFileSync(join(coverage, file), 'utf8')) as Report).result);
+    const found = scripts.find((entry) => entry.url.endsWith(script))?.functions.find((entry) => entry.functionName === name);
+    return found?.ranges[0]?.count;
+}
+
 const WORK = 'function spin(ms) { const end = Date.now() + ms; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }\n';
 
 describe('the order of the nodes', () => {
@@ -320,6 +327,14 @@ describe('figures, against answers the agent did not compute', () => {
         expect(of('idle')).toBeGreaterThan(400e6);
     }, TIMEOUT);
 
+    it('leaves the call counts of the program own coverage alone when traced', () => {
+        const coverage = mkdtempSync(join(ROOT, 'coverage-'));
+        const script = app('app.cjs', 'function hit() {} for (let i = 0; i < 1000; i++) hit()');
+        run(script, { TURBOFIRE_TRACE: '1', NODE_V8_COVERAGE: coverage });
+
+        expect(calls(coverage, 'app.cjs', 'hit')).toBe(1000);
+    });
+
     it('estimates the bytes allocated, freed ones included, within 15%', () => {
         const script = app(
             'app.cjs',
@@ -341,7 +356,12 @@ async function server(extra: Record<string, string> = {}) {
         'server.cjs',
         `function hit() {}
         function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
+        function primes(limit) { const found = []; for (let n = 2; n < limit; n++) { let prime = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break } if (prime) found.push(n) } return found.length }
+        const fresh = () => new Function('function add(a, b) { return (a + b) | 0 } function batch(n) { for (let i = 0; i < 1000; i++) n = add(n, i); return n } let n = 0; for (let i = 0; i < 1e4; i++) n = batch(n); return n')
         require('node:http').createServer((request, response) => {
+            if (request.url === '/fresh') { const run = fresh(); const from = performance.now(); run(); return response.end(String(performance.now() - from)) }
+            if (request.url === '/primes') return response.end(String(primes(60000)))
+            if (request.url === '/exit') return response.end('bye', () => process.exit())
             if (request.url === '/fib') { const from = performance.now(); fib(27); return response.end(String(performance.now() - from)) }
             for (let i = 0; i < 1000; i++) hit()
             const end = performance.now() + Number(request.url.slice(1)); while (performance.now() < end);
@@ -373,13 +393,14 @@ async function server(extra: Record<string, string> = {}) {
         const response = await fetch(control + path, { method, headers: token === null ? {} : { 'X-Turbofire': token } });
         return [response.status, (await response.text()).trim()] as const;
     };
-    const call = (ms = 0) => fetch(`http://127.0.0.1:${stdout.trim()}/${ms}`).then((response) => response.text());
+    const get = (path: string) => fetch(`http://127.0.0.1:${stdout.trim()}${path}`).then((response) => response.text());
+    const call = (ms = 0) => get(`/${ms}`);
     const timeFib = async () => {
         const times = [];
         for (let i = 0; i < 5; i++) times.push(Number(await (await fetch(`http://127.0.0.1:${stdout.trim()}/fib`)).text()));
         return Math.min(...times);
     };
-    return { child, control, ask, call, timeFib, out };
+    return { child, control, ask, call, get, timeFib, out };
 }
 
 describe('recording a server', () => {
@@ -428,6 +449,88 @@ describe('recording a server', () => {
         } finally {
             child.kill('SIGKILL');
         }
+    }, TIMEOUT);
+
+    it('charges a function that was hot before the recording with its own time and memory, at each recording', async () => {
+        const { child, ask, call, get } = await server();
+        try {
+            for (let recording = 0; recording < 2; recording++) {
+                for (let i = 0; i < 5; i++) await get('/primes');
+                await ask('/start');
+                for (let i = 0; i < 250; i++) {
+                    await get('/primes');
+                    await call();
+                }
+                const [, path] = await ask('/stop');
+                const profile = read(path);
+                const found = rows(profile)('primes');
+                const handler = analyze(profile).functions.filter((row) => row.name !== 'primes' && row.file?.endsWith('server.cjs'));
+
+                expect(found?.self.estimatedTime).toBeGreaterThan(20e6);
+                expect(found?.self.estimatedMemory).toBeGreaterThan(500e3);
+                for (const other of handler) {
+                    expect(other.self.estimatedTime).toBeLessThan((found?.self.estimatedTime ?? 0) / 2);
+                    expect(other.self.estimatedMemory).toBeLessThan((found?.self.estimatedMemory ?? 0) / 2);
+                }
+            }
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('runs the program optimised during a recording without counts', async () => {
+        const { child, ask, timeFib } = await server();
+        try {
+            const ratios = [];
+            for (let round = 0; round < 5; round++) {
+                const before = await timeFib();
+                await ask('/start');
+                ratios.push(before / await timeFib());
+                await ask('/stop');
+            }
+
+            expect(median(ratios)).toBeGreaterThan(0.65);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('lets V8 inline again after a recording without counts', async () => {
+        const { child, ask, get } = await server();
+        const time = async () => {
+            const times = [];
+            for (let i = 0; i < 5; i++) times.push(Number(await get('/fresh')));
+            return Math.min(...times);
+        };
+        try {
+            const before = await time();
+            const ratios = [];
+            for (let round = 0; round < 5; round++) {
+                await ask('/start');
+                await time();
+                await ask('/stop');
+                ratios.push(before / await time());
+            }
+
+            expect(median(ratios)).toBeGreaterThan(0.65);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('leaves the call counts of the program own coverage alone', async () => {
+        const coverage = mkdtempSync(join(ROOT, 'coverage-'));
+        const { child, ask, call, get } = await server({ NODE_V8_COVERAGE: coverage });
+        await call();
+        await ask('/start');
+        await call();
+        await ask('/stop');
+        await call();
+        const exited = once(child, 'exit');
+        await get('/exit');
+        await exited;
+
+        expect(calls(coverage, 'server.cjs', 'hit')).toBe(3000);
     }, TIMEOUT);
 
     it('answers 500 when it cannot write, and records again', async () => {
