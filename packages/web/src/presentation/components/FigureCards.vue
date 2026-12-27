@@ -13,12 +13,12 @@ const { count, duration, size } = useFormat();
 const address = useAddress();
 
 const figures = computed(() => {
-    const { sampled, time, peakMemory, calls } = props.summary;
+    const { sampled, time, memory, peakMemory, calls } = props.summary;
     const estimated = sampled ? t('figure.estimated') : '';
     return [
         { label: t('figure.time'), value: duration(time), note: estimated },
         { label: t('figure.peak'), value: size(peakMemory), note: peakMemory === null ? t('figure.noPeak') : '' },
-        { label: t('figure.calls'), value: count(calls), note: calls === null ? t('figure.noCalls') : '' },
+        { label: t('figure.calls'), value: count(calls), note: calls !== null ? '' : memory === null ? t('figure.neverCalls') : t('figure.noCalls') },
     ];
 });
 </script>

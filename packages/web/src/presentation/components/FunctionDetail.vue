@@ -35,13 +35,18 @@ watchEffect(() => {
 const location = computed(() => (data.value?.fn.file == null ? null : `${data.value.fn.file}:${data.value.fn.line}`));
 const estimated = (label: string): string => (data.value?.summary.sampled ? t('table.estimated', { label }) : label);
 const figures = computed(() => {
-    const fn = (data.value as Detail).fn;
+    const { fn, summary } = data.value as Detail;
+    const timesOnly = summary.memory === null;
     return [
-        [t('fn.calls'), count(fn.calls)],
-        [estimated(t('fn.perCall')), duration(fn.timePerCall)],
+        ...(timesOnly
+            ? []
+            : [
+                  [t('fn.calls'), count(fn.calls)],
+                  [estimated(t('fn.perCall')), duration(fn.timePerCall)],
+              ]),
         [estimated(t('fn.self')), duration(fn.selfTime)],
         [estimated(t('fn.total')), duration(fn.totalTime)],
-        ...(data.value?.summary.memory === null
+        ...(timesOnly
             ? []
             : [
                   [estimated(t('fn.memory')), size(fn.selfMemory)],

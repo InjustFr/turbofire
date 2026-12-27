@@ -29,12 +29,13 @@ const columns = computed<Column[]>(() => {
     });
     const name = column('name', t('table.name'), false);
     const caller = column('caller', t('table.caller'), false);
-    const calls = column('calls', t('table.calls'));
-    const perCall = column('timePerCall', t('table.timePerCall'));
+    const uncounted = props.summary.memory === null;
+    const calls = uncounted ? [] : [column('calls', t('table.calls'))];
+    const perCall = uncounted ? [] : [column('timePerCall', t('table.timePerCall'))];
     const self = column('selfTime', t('table.selfTime'));
     const total = column('totalTime', t('table.totalTime'));
     const last = props.memory && props.summary.memory !== null ? [column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'))] : [];
-    return narrow.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
+    return narrow.value ? [name, ...calls, self, caller, ...perCall, total, ...last] : [name, caller, ...calls, ...perCall, self, total, ...last];
 });
 
 function sort(key: string): void {
