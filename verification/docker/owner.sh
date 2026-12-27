@@ -87,8 +87,15 @@ accepted(){
 }
 
 for state in other-700 other-777 other-link link-to-other; do refused $state 'belongs to another user'; done
-for state in own-775 own-777 own-1777; do refused $state 'others can write to it'; done
+for state in own-775 own-777 own-1777; do refused $state 'is writable by others'; done
 for state in missing own-700 own-755 link; do accepted $state; done
+
+aside
+linked /tmp/target 1000
+traced ''
+status=$?
+[ $status = 7 ] && [ "$(cat /tmp/out)" = out ] && [ ! -e /tmp/target ] && grep -q "turbofire: .*$folder cannot be checked" /tmp/err
+check $? "php refuses a default folder it cannot check"
 
 arrange other-777
 agent TURBOFIRE_OUTPUT_DIR=

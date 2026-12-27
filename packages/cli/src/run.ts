@@ -60,24 +60,27 @@ export function profileFolder(): string {
     }
 }
 
-function guard(folder: string): void {
+function guard(folder: string, made: boolean): void {
     const user = process.geteuid?.();
+    if (user === undefined) return;
     const entry = lstatSync(folder, { throwIfNoEntry: false });
-    if (user === undefined || entry === undefined) return;
-    const found = entry.uid === user ? statSync(folder, { throwIfNoEntry: false }) : entry;
-    if (found === undefined) return;
+    const found = entry?.uid === user ? statSync(folder, { throwIfNoEntry: false }) : entry;
+    if (found === undefined && !made) return;
     let reason;
-    if (found.uid !== user) reason = 'belongs to another user';
-    else if (found.mode & 0o022) reason = 'others can write to it';
+    if (found === undefined) reason = 'cannot be checked';
+    else if (found.uid !== user) reason = 'belongs to another user';
+    else if (found.mode & 0o022) reason = 'is writable by others';
     if (reason) throw new Refusal(`${folder} ${reason}, nothing is recorded; choose a folder with turbofire.output_dir`);
 }
 
 function privateFolder(folder: string, chosen: boolean): string {
     try {
+        let made = false;
         try {
             mkdirSync(folder, { recursive: true, mode: 0o700 });
+            made = true;
         } finally {
-            if (!chosen) guard(folder);
+            if (!chosen) guard(folder, made);
         }
         return mkdtempSync(join(folder, '.run-'));
     } catch (error) {

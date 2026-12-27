@@ -481,21 +481,15 @@ static void tf_json_label(smart_str *out)
 
 static const char *tf_refusal(const char *folder)
 {
-	struct stat entry, target;
+	struct stat found;
 	uid_t user = geteuid();
-	if (lstat(folder, &entry) == -1) {
-		return NULL;
+	if (lstat(folder, &found) == -1 || (found.st_uid == user && stat(folder, &found) == -1)) {
+		return "cannot be checked";
 	}
-	if (entry.st_uid != user) {
+	if (found.st_uid != user) {
 		return "belongs to another user";
 	}
-	if (stat(folder, &target) == -1) {
-		return NULL;
-	}
-	if (target.st_uid != user) {
-		return "belongs to another user";
-	}
-	return target.st_mode & (S_IWGRP | S_IWOTH) ? "others can write to it" : NULL;
+	return found.st_mode & (S_IWGRP | S_IWOTH) ? "is writable by others" : NULL;
 }
 
 static void tf_write(const smart_str *out, uint64_t created)

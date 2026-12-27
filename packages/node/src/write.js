@@ -4,24 +4,27 @@ import { join } from 'node:path';
 
 const DEFAULT_FOLDER = '/tmp/turbofire';
 
-function guard(folder) {
+function guard(folder, made) {
     const user = process.geteuid?.();
+    if (user === undefined) return;
     const entry = lstatSync(folder, { throwIfNoEntry: false });
-    if (user === undefined || entry === undefined) return;
-    const found = entry.uid === user ? statSync(folder, { throwIfNoEntry: false }) : entry;
-    if (found === undefined) return;
+    const found = entry?.uid === user ? statSync(folder, { throwIfNoEntry: false }) : entry;
+    if (found === undefined && !made) return;
     let reason;
-    if (found.uid !== user) reason = 'belongs to another user';
-    else if (found.mode & 0o022) reason = 'others can write to it';
+    if (found === undefined) reason = 'cannot be checked';
+    else if (found.uid !== user) reason = 'belongs to another user';
+    else if (found.mode & 0o022) reason = 'is writable by others';
     if (reason) throw new Error(`${folder} ${reason}; choose a folder with TURBOFIRE_OUTPUT_DIR`);
 }
 
 function prepare(chosen) {
     const folder = chosen ?? DEFAULT_FOLDER;
+    let made = false;
     try {
         if (mkdirSync(folder, { recursive: true, mode: 0o700 }) !== undefined) chmodSync(folder, 0o700);
+        made = true;
     } finally {
-        if (chosen === null) guard(folder);
+        if (chosen === null) guard(folder, made);
     }
     return folder;
 }

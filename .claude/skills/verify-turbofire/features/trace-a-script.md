@@ -16,6 +16,10 @@ Exact call counts per caller, self time, memory, recursion, exceptions, `exit`, 
 
 `TURBOFIRE_MODE=sample .claude/skills/verify-turbofire/drive.sh <script.php>` writes a `sample` profile: estimated time per call path, no calls, no memory. `make accuracy` compares the shares with the program's own clock.
 
+## Default folder
+
+Without `turbofire.output_dir`, a `/tmp/turbofire` that belongs to another user or that others can write to is refused: a warning, no profile, the script unchanged. `make owner` proves it.
+
 ## Gotchas
 
 - `strlen`, `count` and a few others are compiled away by PHP and never appear.

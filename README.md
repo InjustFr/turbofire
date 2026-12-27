@@ -150,7 +150,7 @@ Profiles hold function names, file paths and the request path. They never hold a
 
 #### The default folder
 
-On a shared machine, someone else can create `/tmp/turbofire` before you, then read its listing, delete your profiles or replace them. So when no folder is chosen, PHP, the Node agent and `turbofire run` write there only if it belongs to the user who records and neither its group nor others can write to it (a symbolic link there must belong to that user too). Otherwise nothing is written and a warning says which of the two it is.
+On a shared machine, someone else can create `/tmp/turbofire` before you, then read its listing, delete your profiles or replace them. So when no folder is chosen, PHP, the Node agent and `turbofire run` write there only if it belongs to the user who records and neither its group nor others can write to it (a symbolic link there must belong to that user too). Otherwise, or if the folder cannot be checked, nothing is written and a warning says why.
 
 A folder chosen with `turbofire.output_dir` (PHP) or `TURBOFIRE_OUTPUT_DIR` (Node) is used as it is, `/tmp/turbofire` included. On the warning, choose a folder with that setting, or make the folder yours and `chmod go-w` it.
 
@@ -380,7 +380,7 @@ In Compose, the same options are the keys `user` (the two numbers printed by `id
 
 The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user. This does not work with `php-fpm`, which does not run its workers as root.
 
-If the log says `turbofire: no profile written, /tmp/turbofire belongs to another user` (or `others can write to it`), PHP was not told which folder to use. You have older lines, or your own mount at `/tmp/turbofire`: add `turbofire.output_dir=/tmp/turbofire` to the ini file (for the Node agent, set `TURBOFIRE_OUTPUT_DIR=/tmp/turbofire`), or make the folder yours and `chmod go-w` it (see [the default folder](#the-default-folder)).
+If the log says `turbofire: no profile written, /tmp/turbofire belongs to another user` (or `is writable by others`), PHP was not told which folder to use. You have older lines, or your own mount at `/tmp/turbofire`: add `turbofire.output_dir=/tmp/turbofire` to the ini file (for the Node agent, set `TURBOFIRE_OUTPUT_DIR=/tmp/turbofire`), or make the folder yours and `chmod go-w` it (see [the default folder](#the-default-folder)).
 
 If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
 
