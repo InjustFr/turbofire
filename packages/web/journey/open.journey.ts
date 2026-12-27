@@ -17,7 +17,7 @@ show();
 
 const graphed = `<?php
 function cheap(): void {}
-function load(): string { return str_repeat('x', 3000000); }
+function load(): string { return str_repeat('x', 100000); }
 function spin(): int { $n = 0; for ($i = 0; $i < 2000000; $i++) { $n += $i; } return $n; }
 function work(): string { cheap(); spin(); return load(); }
 work();
