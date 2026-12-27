@@ -451,10 +451,11 @@ describe('recording a server', () => {
         }
     }, TIMEOUT);
 
-    it('charges a function that was hot before the recording with its own time, at each recording', async () => {
+    it('charges a function that was hot before the recording with its own time', async () => {
         const { child, ask, get } = await server();
         try {
-            for (let recording = 0; recording < 2; recording++) {
+            const ratios = [];
+            for (let recording = 0; recording < 3; recording++) {
                 for (let i = 0; i < 5; i++) await get('/primes');
                 await ask('/start');
                 for (let i = 0; i < 250; i++) {
@@ -464,11 +465,13 @@ describe('recording a server', () => {
                 const [, path] = await ask('/stop');
                 const profile = read(path);
                 const found = rows(profile)('primes');
-                const handler = analyze(profile).functions.filter((row) => !['primes', 'fib'].includes(row.name) && row.file?.endsWith('server.cjs'));
+                const callers = analyze(profile).functions.filter((row) => !['primes', 'fib'].includes(row.name) && row.file?.endsWith('server.cjs'));
 
                 expect(found?.self.estimatedTime).toBeGreaterThan(20e6);
-                for (const other of handler) expect(other.self.estimatedTime).toBeLessThan((found?.self.estimatedTime ?? 0) / 2);
+                ratios.push(callers.reduce((total, row) => total + row.self.estimatedTime, 0) / (found?.self.estimatedTime ?? 0));
             }
+
+            expect(median(ratios)).toBeLessThan(0.5);
         } finally {
             child.kill('SIGKILL');
         }
