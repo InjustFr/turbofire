@@ -14,7 +14,7 @@ export interface Answer {
     failed: boolean;
 }
 
-export function start(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+export function start(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}) {
     const child = spawn(BIN, ['mcp', ...args], options);
     const waiting = new Map<number, (message: Message) => void>();
     createInterface({ input: child.stdout }).on('line', (line) => {

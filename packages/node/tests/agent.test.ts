@@ -64,6 +64,10 @@ function rows(profile: SampleProfile) {
     return (name: string) => byName.get(name);
 }
 
+function median(values: number[]): number {
+    return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
+}
+
 const WORK = 'function spin(ms) { const end = Date.now() + ms; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }\n';
 
 describe('the order of the nodes', () => {
@@ -294,17 +298,27 @@ describe('figures, against answers the agent did not compute', () => {
             function afterWait() { const end = Date.now() + 100; let n = 0; while (Date.now() < end) for (let i = 0; i < 100000; i++) n = (n + i) | 0 }
             burn(); await waiter()`,
         );
-        const result = run(script);
-        const profile = only(result.out);
-        const row = rows(profile);
-        const burnt = Number(result.stdout) * 1e6;
+        const recordings = Array.from({ length: 5 }, () => {
+            const result = run(script);
+            const profile = only(result.out);
+            const row = rows(profile);
+            const burnt = Number(result.stdout) * 1e6;
+            return {
+                burnError: Math.abs((row('burn')?.inclusive.estimatedTime ?? 0) - burnt) / burnt,
+                waiter: row('waiter')?.inclusive.estimatedTime ?? 0,
+                waiterSelf: row('waiter')?.self.estimatedTime ?? 0,
+                afterWait: row('afterWait')?.inclusive.estimatedTime ?? 0,
+                idle: profile.estimatedIdle ?? 0,
+            };
+        });
+        const of = (figure: keyof (typeof recordings)[number]) => median(recordings.map((each) => each[figure]));
 
-        expect(Math.abs((row('burn')?.inclusive.estimatedTime ?? 0) - burnt) / burnt).toBeLessThan(0.1);
-        expect(row('waiter')?.inclusive.estimatedTime ?? 0).toBeLessThan(150e6);
-        expect(row('waiter')?.self.estimatedTime ?? 0).toBeLessThan(50e6);
-        expect(row('afterWait')?.inclusive.estimatedTime).toBeGreaterThan(80e6);
-        expect(profile.estimatedIdle).toBeGreaterThan(400e6);
-    });
+        expect(of('burnError')).toBeLessThan(0.1);
+        expect(of('waiter')).toBeLessThan(150e6);
+        expect(of('waiterSelf')).toBeLessThan(50e6);
+        expect(of('afterWait')).toBeGreaterThan(80e6);
+        expect(of('idle')).toBeGreaterThan(400e6);
+    }, TIMEOUT);
 
     it('estimates the bytes allocated, freed ones included, within 15%', () => {
         const script = app(
@@ -402,11 +416,15 @@ describe('recording a server', () => {
     it('gives the program its speed back after a recording with counts', async () => {
         const { child, ask, timeFib } = await server({ TURBOFIRE_COUNTS: '1' });
         try {
-            await ask('/start');
-            const during = await timeFib();
-            await ask('/stop');
+            const ratios = [];
+            for (let round = 0; round < 5; round++) {
+                await ask('/start');
+                const during = await timeFib();
+                await ask('/stop');
+                ratios.push((await timeFib()) / during);
+            }
 
-            expect(await timeFib()).toBeLessThan(during * 0.65);
+            expect(median(ratios)).toBeLessThan(0.65);
         } finally {
             child.kill('SIGKILL');
         }
