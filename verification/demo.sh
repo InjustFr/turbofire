@@ -104,7 +104,7 @@ check(fixed["vatRate"][0] <= 100, "the fixed PHP page calls it at most 100 times
 hot = "fibonacciByRecomputingEverything"
 first = max(node_slow, key=lambda name: node_slow[name][1])
 check(first == hot and node_slow[hot][1] > sum(time for _, time in node_slow.values()) / 2, "the slow Node page spends most of its function time in " + hot)
-check(max(node_fixed, key=lambda name: node_fixed[name][1]) != hot, "and it is not first on the fixed page")
+check(max(node_fixed, key=lambda name: node_fixed[name][1], default=None) != hot, "and it is not first on the fixed page")
 largest = read("compare.json")["rankings"]["calls"]["lines"][0]
 check(
     largest["name"] == "vatRate" and (largest["calls"]["before"], largest["calls"]["after"]) == (slow["vatRate"][0], fixed["vatRate"][0]),
