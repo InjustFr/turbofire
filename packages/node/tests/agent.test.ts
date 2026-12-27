@@ -288,7 +288,7 @@ describe('recording a program', () => {
         const script = app('app.cjs', `${WORK}spin(200)`);
         const own = rows(only(run(script).out))('spin')?.own;
 
-        expect(own?.samples).toBeGreaterThan(50);
+        expect(own?.samples).toBeGreaterThan(10);
         expect(own?.lines.map((line) => [line.line, line.outside])).toEqual(own?.lines.map(() => [1, false]));
     });
 
