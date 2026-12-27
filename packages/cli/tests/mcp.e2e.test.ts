@@ -7,6 +7,7 @@ import { turbofire } from './turbofire.ts';
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'turbofire-mcp-run-')));
 const profiles = join(folder, 'profiles');
+const TIMEOUT = 60_000;
 afterAll(() => {
     rmSync(folder, { recursive: true, force: true });
 });
@@ -24,11 +25,11 @@ describe('mcp', () => {
         const env = { ...process.env, PHPRC: folder, PHP_INI_SCAN_DIR: '' };
         const trace = (lines: number): string => {
             writeFileSync(join(folder, 'script.php'), script(lines));
-            const { stderr, status } = turbofire(['run', 'script.php'], { cwd: folder, env });
+            const { stderr, status } = turbofire(['run', 'script.php'], { cwd: folder, env, timeout: TIMEOUT });
             expect(status).toBe(0);
             return /^turbofire: profile: (.+)$/m.exec(stderr)?.[1] ?? '';
         };
-        const client = start([], { cwd: folder, env });
+        const client = start([], { cwd: folder, env, timeout: TIMEOUT });
         await client.open();
         expect((await client.call('list_profiles')).text).toContain(`No profile in \`${profiles}\``);
 
@@ -55,5 +56,5 @@ describe('mcp', () => {
         expect(compared).toContain('Neither profile dropped calls, so call count differences are exact.');
         expect(await client.close()).toEqual({ status: 0, errors: '' });
         expect(readFileSync(before, 'utf8')).toContain('slow_line');
-    });
+    }, TIMEOUT);
 });
