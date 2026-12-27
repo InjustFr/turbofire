@@ -19,12 +19,14 @@ export interface Wanted {
     last?: number | null;
 }
 
+const weight = (link: Link, measure: Measure): number => link[measure] ?? 0;
+
 function sum(links: Link[], measure: Measure): { calls: number | null; value: number } {
     let calls: number | null = 0;
     let value = 0;
     for (const link of links) {
         calls = calls === null || link.calls === null ? null : calls + link.calls;
-        value += link[measure];
+        value += weight(link, measure);
     }
     return { calls, value };
 }
@@ -79,11 +81,11 @@ function otherCallers(wanted: Wanted, boxes: Box[], boxOf: Map<number, number>, 
     const links = (functions[id] as Fn).callers.filter((link) => link.other !== id && link.other !== placed);
     box.others = links.length;
     const drawn = links.filter((link) => link.other !== null && boxes[boxOf.get(link.other) ?? -1]?.kind === 'function' && !onPathPair(wanted, link.other, id));
-    return most(drawn, MOST_OTHERS, (link) => link[measure]).map((link) => ({
+    return most(drawn, MOST_OTHERS, (link) => weight(link, measure)).map((link) => ({
         from: boxOf.get(link.other as number) as number,
         to,
         calls: link.calls,
-        value: link[measure],
+        value: weight(link, measure),
         marked: false,
         under: false,
     }));
@@ -180,7 +182,7 @@ export function callGraph(wanted: Wanted): CallDrawing {
         const behind =
             from === null
                 ? hiddenTops().map((id) => ({ id, value: totalOf(fn(id), measure) }))
-                : hidden(from).map((link) => ({ id: link.other as number, value: link[measure] }));
+                : hidden(from).map((link) => ({ id: link.other as number, value: weight(link, measure) }));
         const joining = most(behind, OPENED, (each) => each.value).map((each) => each.id);
         for (const id of joining.sort((a, b) => a - b)) {
             if (parents.size >= MOST_FUNCTIONS) {
@@ -230,7 +232,7 @@ export function callGraph(wanted: Wanted): CallDrawing {
             if (to === undefined) continue;
             const under = boxes[to]?.parent === from;
             const marked = onPathPair(wanted, id, link.other);
-            if (under || marked) lines.push({ from, to, calls: link.calls, value: link[measure], marked, under });
+            if (under || marked) lines.push({ from, to, calls: link.calls, value: weight(link, measure), marked, under });
         }
         if (box.kind === 'function') others.push(...otherCallers(wanted, boxes, boxOf, from, parents.get(id) ?? null));
     });
@@ -251,8 +253,8 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
 
     const side = (key: 'callers' | 'callees') => {
         const links = fn[key].filter((link) => link.other !== chosen);
-        const costly = links.filter((link) => link[measure] > 0 && link[measure] >= totalOf(fn, measure) * LEAST_SHARE);
-        const shown = new Set(most(costly, FIRST_FUNCTIONS, (link) => link[measure]));
+        const costly = links.filter((link) => weight(link, measure) > 0 && weight(link, measure) >= totalOf(fn, measure) * LEAST_SHARE);
+        const shown = new Set(most(costly, FIRST_FUNCTIONS, (link) => weight(link, measure)));
         for (const link of links) {
             const [from, to] = key === 'callers' ? [link.other, chosen] : [chosen, link.other];
             if (onPathPair(wanted, from, to)) shown.add(link);
@@ -265,7 +267,7 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
         const each = sides.find((found) => found.key === key);
         if (!each || room <= 0) continue;
         const behind = each.links.filter((link) => !each.shown.has(link));
-        for (const link of most(behind, Math.min(OPENED, room), (entry) => entry[measure])) {
+        for (const link of most(behind, Math.min(OPENED, room), (entry) => weight(entry, measure))) {
             each.shown.add(link);
             room--;
         }
@@ -294,7 +296,7 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
                 from: over ? index : 0,
                 to: over ? 0 : index,
                 calls: link.calls,
-                value: link[measure],
+                value: weight(link, measure),
                 marked: over ? onPathPair(wanted, link.other, chosen) : onPathPair(wanted, chosen, link.other),
                 under: !over,
             });
@@ -307,7 +309,7 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
         if (from === undefined || from === chosen || to === chosen) return;
         const [start, end] = [boxOf.get(from), boxOf.get(to)];
         const link = (functions[from] as Fn).callees.find((each) => each.other === to);
-        if (start !== undefined && end !== undefined && link) lines.push({ from: start, to: end, calls: link.calls, value: link[measure], marked: true, under: false });
+        if (start !== undefined && end !== undefined && link) lines.push({ from: start, to: end, calls: link.calls, value: weight(link, measure), marked: true, under: false });
     });
     const others = boxes.flatMap((box, index) => (box.parent === 0 && box.id !== null ? otherCallers(wanted, boxes, boxOf, index, chosen) : []));
     return { boxes, lines, others, top: null, full };

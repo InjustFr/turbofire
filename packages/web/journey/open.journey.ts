@@ -93,6 +93,26 @@ const longNames = JSON.stringify({
     ],
 });
 
+const longClass = 'App\\Billing\\InternationalSubscriptionRenewalInvoiceGenerator';
+const sampled = (functions: string[], nodes: [number, number, number][]) =>
+    JSON.stringify({
+        format: 'turbofire/1',
+        runtime: 'php',
+        runtimeVersion: '8.5.0',
+        mode: 'sample',
+        createdAt: 1,
+        label: 'sampled.php',
+        timeInterval: 1000,
+        memoryInterval: null,
+        counts: false,
+        time: nodes.reduce((total, node) => total + node[2], 0),
+        idle: null,
+        droppedSamples: functions.length === 0 ? 0 : 3,
+        outside: [0, null],
+        functions: functions.map((name) => [name, '/sampled.php', 1, null]),
+        nodes: nodes.map((node) => [...node, null]),
+    });
+
 let server: ChildProcess;
 let address = '';
 let before = '';
@@ -111,6 +131,8 @@ test.beforeAll(async () => {
     writeFileSync(join(profiles, 'deep.json'), deep(20));
     writeFileSync(join(profiles, 'long.json'), longNames);
     writeFileSync(join(profiles, 'rarely.json'), rarely);
+    writeFileSync(join(profiles, 'sampled.json'), sampled(['include /sampled.php', `${longClass}::run`, `${longClass}::format`], [[-1, 0, 1], [0, 1, 10], [1, 2, 900]]));
+    writeFileSync(join(profiles, 'sampled-empty.json'), sampled([], []));
     server = spawn(bin, ['open', before]);
     address = await new Promise((done, failed) => {
         let output = '';
@@ -302,6 +324,8 @@ test('the call graph and the flame graph page with the mouse', async ({ page }) 
     await expect(page.getByText(/Dark outline: the function with the most memory, str_repeat/)).toBeVisible();
     await page.getByRole('link', { name: 'Call graph' }).click();
     await expect(box(page, 'str_repeat')).toHaveAccessibleName(/Most memory/);
+    await view(page, 'calls', `${graphs}&fn=9999&measure=memory`);
+    await expect(page.getByRole('link', { name: 'Back to the whole graph' })).toHaveAttribute('href', /measure=memory/);
 });
 
 async function tabTo(page: Page, wanted: ReturnType<typeof box>): Promise<void> {
@@ -391,6 +415,55 @@ test('a deep call graph folds its chain, opens it and leads on from a function',
     await expect(page.locator('.detail__stack').getByRole('link', { name: 'level3', exact: true })).toBeFocused();
     await press(page, 'Show in the flame graph', 'link');
     await expect(page.getByRole('heading', { name: 'Zoomed block: level29' })).toBeVisible();
+});
+
+test('a sampled PHP profile shows estimated times and no memory, on a narrow screen with the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    const fits = async (): Promise<void> => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    };
+    const whole = async (selector: string): Promise<void> => {
+        expect(await page.locator(selector).evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    };
+    const noMemory = async (): Promise<void> => {
+        await expect(page.getByText('3 samples did not fit (limit turbofire.max_nodes)')).toBeVisible();
+        await expect(page.getByText('times are estimated, memory is not measured')).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Memory' })).toHaveCount(0);
+        await expect(page.getByText(/allocated|\b0 B\b/i)).toHaveCount(0);
+    };
+    await view(page, 'overview', 'sampled.json');
+    await expect(say(page)).toContainText('an estimated');
+    await expect(page.getByLabel('Main figures')).toContainText('Sampling does not measure it.');
+    await noMemory();
+    await whole('.say');
+    await fits();
+    await press(page, `${longClass}::format`, 'link', '.cards');
+    await expect(headline(page)).toContainText('::format');
+    await expect(page.locator('.detail__figures')).not.toContainText(/memory|growth/i);
+    await expect(page.getByText('a sampled PHP profile has no call counts and no time per call')).toBeVisible();
+    await noMemory();
+    await whole('h1');
+    await fits();
+    await press(page, 'Call graph', 'link');
+    await expect(headline(page)).toHaveText('Call graph');
+    await noMemory();
+    await press(page, 'Flame graph', 'link');
+    await expect(headline(page)).toHaveText('Flame graph');
+    await noMemory();
+    for (const path of ['calls', 'flame']) {
+        await view(page, path, 'sampled.json&measure=memory');
+        await expect(page.getByRole('columnheader', { name: /time/i }).first()).toBeVisible();
+        await noMemory();
+    }
+    await view(page, 'functions', 'sampled.json&sort=memory');
+    await expect(names(page)).toHaveText([/sampled\.php/, /run$/, /format$/]);
+    await expect(page.getByRole('button', { name: 'Call order' })).toHaveAttribute('aria-pressed', 'true');
+    await noMemory();
+    for (const path of ['overview', 'functions', 'calls', 'flame']) {
+        await view(page, path, 'sampled-empty.json&measure=memory');
+        await expect(page.getByText('No function call was recorded.')).toBeVisible();
+        await expect(page.getByText(/\b0 B\b/)).toHaveCount(0);
+    }
 });
 
 test('a broken file says why and leads back to the list', async ({ page }) => {

@@ -11,11 +11,12 @@ const { t } = useI18n();
 const { count } = useFormat();
 
 const notes = computed(() => {
-    const { sampled, counts, droppedCalls, inflatedTotal } = props.summary;
+    const { sampled, memory, counts, droppedCalls, droppedSamples, inflatedTotal } = props.summary;
     return [
-        sampled ? t('warn.sampled') : '',
+        sampled ? t(memory === null ? 'warn.sampledTimes' : 'warn.sampled') : '',
         counts ? t('warn.counts') : '',
         droppedCalls > 0 ? t('warn.dropped', { count: count(droppedCalls) }) : '',
+        droppedSamples > 0 ? t('warn.droppedSamples', { count: count(droppedSamples) }, droppedSamples) : '',
         inflatedTotal ? t('warn.inflatedTotal') : '',
     ].filter(Boolean);
 });

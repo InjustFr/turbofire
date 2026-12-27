@@ -14,7 +14,7 @@ function choose(measure: Measure): void {
 </script>
 
 <template>
-    <div class="measure" role="group" :aria-label="t('measure.label')">
+    <div v-if="summary?.memory !== null" class="measure" role="group" :aria-label="t('measure.label')">
         <button
             v-for="each in ['time', 'memory'] as const"
             :key="each"
@@ -27,7 +27,7 @@ function choose(measure: Measure): void {
         </button>
     </div>
     <template v-if="summary">
-        <NoteLine v-if="measure === 'memory'">{{ t(summary.sampled ? 'measure.sampled' : 'measure.traced') }}</NoteLine>
+        <NoteLine v-if="measure === 'memory' && summary.memory !== null">{{ t(summary.sampled ? 'measure.sampled' : 'measure.traced') }}</NoteLine>
         <template v-if="summary.sampled">
             <NoteLine>{{ t('measure.noCallerCalls') }}</NoteLine>
             <NoteLine>{{ t('order.sampled') }}</NoteLine>

@@ -117,7 +117,7 @@ npm run build
 npx turbofire open /tmp/turbofire/1798299926917-0123456789abcdef.json
 ```
 
-`open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled Node profiles open too, their figures marked as estimated; only PHP profiles can be compared.
+`open [profile]` starts a local server, prints its address and runs until Ctrl+C. It does not open the browser. With a profile, the address shows it, and the other profiles of its folder can be chosen (a Docker project's `profiles/` works). Without one, it lists the recent profiles of `/tmp/turbofire`. Sampled profiles open too, their figures marked as estimated: Node ones, and PHP ones with times only, as they measure no memory. Only traced PHP profiles can be compared.
 
 The server listens on `127.0.0.1` only, refuses any other `Host`, serves nothing but its own files and the `.json` profiles directly in that folder, and the page sends nothing anywhere. It has no password: **while it runs, other programs and other users of the same machine can read the profiles of that folder.** Stop it when you are done, above all on a shared machine.
 
@@ -182,7 +182,7 @@ What a sampled PHP profile is and is not:
 - A sampled web request also pays the "token set" cost below.
 - A forked child writes no profile; its parent's is complete.
 - With opcache's function JIT and register allocation (`opcache.jit=function`), PHP can lose local variables whenever it is interrupted, so sampling refuses to start and says so in the error log. The tracing JIT is fine.
-- `turbofire report` and `turbofire mcp` read it. `turbofire open` does not yet.
+- `turbofire report` and `turbofire mcp` read it. `turbofire open` reads it too, times only.
 
 ### Node
 

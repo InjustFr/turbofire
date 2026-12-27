@@ -6,7 +6,6 @@ import {
     LINE_NUMBERS,
     mainCaller,
     nodeRows,
-    ProfileError,
     readProfile,
     visible,
     type Analysis,
@@ -63,7 +62,7 @@ export interface Loaded {
 function linkOf(call: Call | SampleCall, other: number | null): Link {
     return 'calls' in call
         ? { other, calls: call.calls, time: call.inclusive.time, memory: call.inclusive.peak }
-        : { other, calls: null, time: call.inclusive.estimatedTime, memory: call.inclusive.estimatedMemory ?? 0 };
+        : { other, calls: null, time: call.inclusive.estimatedTime, memory: call.inclusive.estimatedMemory };
 }
 
 function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { functions: Fn[]; mains: (Link | undefined)[]; times: Float64Array; memory: Float64Array } {
@@ -81,10 +80,10 @@ function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { f
             timePerCall: 'timePerCall' in row ? row.timePerCall : null,
             selfTime: 'time' in self ? self.time : self.estimatedTime,
             totalTime: 'time' in total ? total.time : total.estimatedTime,
-            selfMemory: 'memory' in self ? self.memory : (self.estimatedMemory ?? 0),
+            selfMemory: 'memory' in self ? self.memory : self.estimatedMemory,
             peak: sampled || !('peak' in self) ? null : self.peak,
-            memory: 'peak' in self ? self.peak : (self.estimatedMemory ?? 0),
-            totalMemory: 'peak' in total ? total.peak : (total.estimatedMemory ?? 0),
+            memory: 'peak' in self ? self.peak : self.estimatedMemory,
+            totalMemory: 'peak' in total ? total.peak : total.estimatedMemory,
             callers: row.callers.map((call) => linkOf(call, call.caller)),
             callees: row.callees.map((call) => linkOf(call, call.callee)),
         };
@@ -97,7 +96,6 @@ function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { f
 
 export function load(text: string): Loaded {
     const profile: Profile = readProfile(text);
-    if (profile.mode === 'sample' && profile.memoryInterval === null) throw new ProfileError('a sampled PHP profile does not open in the interface yet, read it with turbofire report');
     const sampled = profile.mode === 'sample';
     const analysis = analyze(profile);
     const { functions, mains, times, memory } = functionsOf(analysis, sampled);
@@ -110,7 +108,10 @@ export function load(text: string): Loaded {
         runtimeVersion: visible(profile.runtimeVersion),
         createdAt: profile.createdAt,
         functionCount: functions.length,
-        memory: functions.reduce((total, fn) => total + fn.memory, profile.mode === 'trace' ? profile.outside.peak : (profile.outside.estimatedMemory ?? 0)),
+        memory:
+            profile.mode === 'sample' && profile.memoryInterval === null
+                ? null
+                : functions.reduce((total, fn) => total + (fn.memory ?? 0), profile.mode === 'trace' ? profile.outside.peak : (profile.outside.estimatedMemory ?? 0)),
         calls,
     };
     const summary: Summary =
@@ -124,6 +125,7 @@ export function load(text: string): Loaded {
                   outside: profile.outside.time,
                   peakMemory: profile.peakMemory,
                   droppedCalls: profile.droppedCalls,
+                  droppedSamples: 0,
                   inflatedTotal: inflated(calls ?? 0, profile.time),
               }
             : {
@@ -135,6 +137,7 @@ export function load(text: string): Loaded {
                   outside: profile.outside.estimatedTime,
                   peakMemory: null,
                   droppedCalls: 0,
+                  droppedSamples: profile.droppedSamples ?? 0,
                   inflatedTotal: false,
               };
     const rows = nodeRows(profile);
@@ -156,7 +159,7 @@ export function load(text: string): Loaded {
         mains,
         collector,
         slowest: hottest(functions, collector),
-        hungriest: hungriest !== null && (functions[hungriest] as Fn).memory > 0 ? hungriest : null,
+        hungriest: hungriest !== null && ((functions[hungriest] as Fn).memory ?? 0) > 0 ? hungriest : null,
         entry: script ? entry : null,
         orders: new Map(),
         flames: new Map(),

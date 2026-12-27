@@ -1,4 +1,4 @@
-import type { Difference, DifferenceKey, Direction, Fn, Only, Page, SortKey } from './model.ts';
+import type { Difference, DifferenceKey, Direction, Fn, Only, Page, SortKey, Summary } from './model.ts';
 
 export const PAGE_SIZE = 100;
 
@@ -49,6 +49,8 @@ export function order(count: number, key: (id: number) => Key, direction: Direct
     });
     return ids;
 }
+
+export const sortOf = ({ memory }: Summary, key: SortKey): SortKey => (key === 'memory' && memory === null ? 'call' : key);
 
 export function sortKey(functions: Fn[], key: SortKey, caller: (id: number) => string | null): (id: number) => number | string | null {
     return (id) => {

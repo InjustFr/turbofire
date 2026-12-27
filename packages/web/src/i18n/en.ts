@@ -160,8 +160,10 @@ export const en = {
     },
     warn: {
         sampled: 'This profile was sampled: all times and memory are estimated, and main callers are chosen by time.',
+        sampledTimes: 'This profile was sampled: times are estimated, memory is not measured, and main callers are chosen by time.',
         counts: 'Call counts were on, so times are inflated.',
         dropped: '{count} calls were dropped (limit turbofire.max_nodes), so the call counts are incomplete.',
+        droppedSamples: '{count} sample did not fit (limit turbofire.max_nodes): its time is counted in the closest caller that did fit. | {count} samples did not fit (limit turbofire.max_nodes): their time is counted in the closest caller that did fit.',
         inflatedTotal: 'The calls of this profile are so many and so short that tracing inflates its total time: the real time is lower.',
         inflated: 'Tracing inflates the measured time of these very short, very frequent functions, so their real share is lower: {names}.',
     },
@@ -190,6 +192,7 @@ export const en = {
         slowest: 'Slowest',
         blankCalls: 'A blank count is unknown: counts were off, or the function is async, a generator, the top level of a file, native or Node’s own, started before the recording, or could not be matched. No count per caller exists in a sampled profile.',
         blankPeak: 'Sampling measures no time per call and no peak growth, so they stay blank.',
+        blankTimes: 'A blank figure is unknown: a sampled PHP profile has no call counts and no time per call.',
     },
     pager: { label: 'Pages', first: 'First', previous: 'Previous', next: 'Next', last: 'Last', page: 'Page', of: 'of {count}' },
     fn: {

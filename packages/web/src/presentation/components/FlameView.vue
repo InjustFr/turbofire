@@ -119,7 +119,7 @@ const heading = computed(() => {
 
 const columns = computed<Column[]>(() => {
     const sampled = data.value?.summary.sampled ?? false;
-    const of = measure.value === 'time' ? t('measure.ofTime') : t(sampled ? 'measure.ofAllocated' : 'measure.ofGrowth');
+    const of = data.value?.measure !== 'memory' ? t('measure.ofTime') : t(sampled ? 'measure.ofAllocated' : 'measure.ofGrowth');
     const estimated = (label: string): string => (sampled ? t('table.estimated', { label }) : label);
     return [
         { key: 'name', label: t('table.name'), sortable: true },
@@ -143,7 +143,7 @@ function sort(key: string): void {
     <section v-else :aria-busy="loading">
         <h1>{{ t('flame.title') }}</h1>
         <WarningNotes :summary="data.summary" :inflated="data.inflated" />
-        <MeasureSwitch :measure="measure" :summary="data.summary" />
+        <MeasureSwitch :measure="data.measure" :summary="data.summary" />
         <p v-if="reason">{{ reason }}</p>
         <template v-else-if="data.flame">
             <p class="search">
