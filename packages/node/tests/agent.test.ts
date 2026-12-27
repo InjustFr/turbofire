@@ -464,7 +464,7 @@ describe('recording a server', () => {
                 const [, path] = await ask('/stop');
                 const profile = read(path);
                 const found = rows(profile)('primes');
-                const handler = analyze(profile).functions.filter((row) => !['primes', 'fib'].includes(row.name ?? '') && row.file?.endsWith('server.cjs'));
+                const handler = analyze(profile).functions.filter((row) => !['primes', 'fib'].includes(row.name) && row.file?.endsWith('server.cjs'));
 
                 expect(found?.self.estimatedTime).toBeGreaterThan(20e6);
                 for (const other of handler) expect(other.self.estimatedTime).toBeLessThan((found?.self.estimatedTime ?? 0) / 2);
