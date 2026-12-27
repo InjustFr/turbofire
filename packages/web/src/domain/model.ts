@@ -7,6 +7,18 @@ export interface Link {
     memory: number | null;
 }
 
+export interface OwnLine {
+    line: number;
+    samples: number;
+    outside: boolean;
+    possible: { name: string; line: number } | null;
+}
+
+export interface Own {
+    samples: number;
+    lines: OwnLine[];
+}
+
 export interface Fn {
     name: string;
     file: string | null;
@@ -19,6 +31,7 @@ export interface Fn {
     peak: number | null;
     memory: number | null;
     totalMemory: number | null;
+    own: Own | null;
     callers: Link[];
     callees: Link[];
 }
@@ -79,6 +92,7 @@ export interface Sentence {
     caller: Named | null | undefined;
     callerCalls: number | null;
     outsideLarger: boolean;
+    inlined: { possible: string | null } | null;
 }
 
 export interface FlameBlock {
@@ -224,6 +238,7 @@ export interface Detail {
         totalTime: number;
         selfMemory: number | null;
         peak: number | null;
+        own: Own | null;
     };
     inflated: boolean;
     slowest: boolean;

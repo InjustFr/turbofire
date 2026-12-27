@@ -78,6 +78,30 @@ describe('the figures of the page', () => {
         expect(z?.callers.rows.map((caller) => [caller.file, caller.twin])).toEqual([['/a.php', true], ['/b.php', true]]);
     });
 
+    it('hold the lines of the self time with names made visible, and none for an old profile', () => {
+        const text = JSON.stringify({
+            format: 'turbofire/1',
+            runtime: 'node',
+            runtimeVersion: '22.16.0',
+            mode: 'sample',
+            createdAt: 1,
+            label: '/app/run.js',
+            timeInterval: 1000,
+            memoryInterval: null,
+            counts: false,
+            time: 100,
+            idle: 0,
+            outside: [0, null],
+            functions: [['handler', '/app/run.js', 5, null]],
+            nodes: [[-1, 0, 100, null]],
+            lines: [[0, 4, [[3, 3, true, ['pri\nmes', 3]]]]],
+        });
+        const loaded = load(text);
+        expect(detail(loaded, 0, ORDER, ORDER)?.fn.own).toEqual({ samples: 4, lines: [{ line: 3, samples: 3, outside: true, possible: { name: 'pri\\nmes', line: 3 } }] });
+        expect(overview(loaded, 'call', 'asc', 0.005).sentence.inlined).toEqual({ possible: 'pri\\nmes' });
+        expect(detail(load(NODE_PROFILE), 0, ORDER, ORDER)?.fn.own).toBeNull();
+    });
+
     it('are estimated, with blank counts and callers by time, for a sampled profile', () => {
         const profile = readProfile(NODE_PROFILE);
         if (profile.mode !== 'sample') throw new Error('not sampled');

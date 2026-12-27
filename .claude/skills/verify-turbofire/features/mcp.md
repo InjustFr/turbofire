@@ -29,3 +29,4 @@ Do not change your own MCP configuration: write the README's JSON block, with th
 
 - The start file is `packages/cli/src/turbofire.ts` itself: its first line holds the memory options a 1,000,000 node comparison needs. Starting `node` with it loses them.
 - Times differ between two runs: judge a comparison by its call counts.
+- For a sampled Node profile, `function_detail` also lists the lines of the own time of the function.

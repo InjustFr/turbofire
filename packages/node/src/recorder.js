@@ -1,9 +1,13 @@
+import { readFileSync, statSync } from 'node:fs';
 import { Session } from 'node:inspector';
-import { buildProfile } from './build.js';
+import { isAbsolute } from 'node:path';
+import { buildProfile, listFunctions } from './build.js';
 import { writeProfile } from './write.js';
 
 const TIME_INTERVAL_US = 1000;
 const MEMORY_INTERVAL = 32768;
+const LARGEST_SOURCE = 16 * 1024 * 1024;
+const MOST_BREAKPOINTS = 1000;
 
 function post(session, method, params) {
     const answers = [];
@@ -21,8 +25,21 @@ function connect() {
     return session;
 }
 
-function begin(session, counts, correcting) {
+function attempt(session, method, params) {
+    try {
+        return post(session, method, params);
+    } catch {
+        return null;
+    }
+}
+
+function list(session, listed) {
+    listFunctions(listed, attempt(session, 'Profiler.getBestEffortCoverage')?.result ?? []);
+}
+
+function begin(session, counts, correcting, listed) {
     post(session, 'Profiler.enable');
+    if (listed !== null) list(session, listed);
     post(session, 'Profiler.setSamplingInterval', { interval: TIME_INTERVAL_US });
     if (counts) {
         post(session, 'Profiler.startPreciseCoverage', { callCount: true, detailed: false });
@@ -40,11 +57,39 @@ function begin(session, counts, correcting) {
     post(session, 'Profiler.start');
 }
 
+function onDisk(file) {
+    try {
+        const stats = isAbsolute(file) ? statSync(file) : null;
+        if (!stats?.isFile() || stats.size > LARGEST_SOURCE) return null;
+        return readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    } catch {
+        return null;
+    }
+}
+
+export function debuggerReaders(session) {
+    attempt(session, 'Debugger.enable');
+    return {
+        source: (scriptId) => attempt(session, 'Debugger.getScriptSource', { scriptId })?.scriptSource ?? null,
+        lastLine: (scriptId, lineNumber, columnNumber) => {
+            const start = { scriptId, lineNumber, columnNumber };
+            const found = attempt(session, 'Debugger.getPossibleBreakpoints', { start, restrictToFunction: true });
+            const last = found && found.locations.length < MOST_BREAKPOINTS ? found.locations.at(-1) : null;
+            return last ? last.lineNumber + 1 : null;
+        },
+    };
+}
+
+function diskReaders() {
+    return { source: (scriptId, file) => onDisk(file), lastLine: () => null };
+}
+
 export function createRecorder({ outputDir, counts, label }) {
     const covered = !counts && Boolean(process.env.NODE_V8_COVERAGE);
     const correcting = !counts && !covered;
     let session = null;
     let kept = null;
+    const listed = new Map();
 
     const release = (used) => {
         if (covered) kept = used;
@@ -55,17 +100,17 @@ export function createRecorder({ outputDir, counts, label }) {
         get recording() {
             return session !== null;
         },
-        start() {
+        start(atLaunch) {
             const next = kept ?? connect();
             try {
-                begin(next, counts, correcting);
+                begin(next, counts, correcting, atLaunch ? null : listed);
             } catch (error) {
                 release(next);
                 throw error;
             }
             session = next;
         },
-        stop() {
+        stop(ending) {
             const current = session;
             session = null;
             try {
@@ -75,17 +120,12 @@ export function createRecorder({ outputDir, counts, label }) {
                 if (counts) {
                     coverage = post(current, 'Profiler.takePreciseCoverage').result;
                     post(current, 'Profiler.stopPreciseCoverage');
-                    post(current, 'Debugger.enable');
+                    listFunctions(listed, coverage);
                 }
-                const source = (scriptId) => {
-                    try {
-                        return post(current, 'Debugger.getScriptSource', { scriptId }).scriptSource;
-                    } catch {
-                        return null;
-                    }
-                };
+                list(current, listed);
+                const readers = covered || (ending && !counts) ? diskReaders() : debuggerReaders(current);
                 const created = Date.now();
-                const profile = buildProfile({ cpu, heap, coverage, source });
+                const profile = buildProfile({ cpu, heap, coverage, listed, ...readers });
                 const header = {
                     format: 'turbofire/1',
                     runtime: 'node',

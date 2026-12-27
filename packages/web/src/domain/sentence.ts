@@ -32,10 +32,17 @@ export function named(functions: Fn[], id: number): Named {
     return { id, name, file, line };
 }
 
+function inlinedIn({ own }: Fn): Sentence['inlined'] {
+    if (own === null) return null;
+    const outside = own.lines.filter((line) => line.outside);
+    if (outside.reduce((total, line) => total + line.samples, 0) * 2 <= own.samples) return null;
+    return { possible: outside[0]?.possible?.name ?? null };
+}
+
 export function sentence(functions: Fn[], total: number, outside: number, main: (id: number) => Link | undefined, skip: number | null): Sentence {
     const id = hottest(functions, skip);
     if (id === null) {
-        return { target: null, standsOut: false, share: 0, calls: null, fast: false, caller: undefined, callerCalls: null, outsideLarger: outside > 0 };
+        return { target: null, standsOut: false, share: 0, calls: null, fast: false, caller: undefined, callerCalls: null, outsideLarger: outside > 0, inlined: null };
     }
     const fn = functions[id] as Fn;
     const link = main(id);
@@ -49,5 +56,6 @@ export function sentence(functions: Fn[], total: number, outside: number, main: 
         caller: link === undefined ? undefined : link.other === null ? null : named(functions, link.other),
         callerCalls: link?.calls ?? null,
         outsideLarger: outside > fn.selfTime,
+        inlined: inlinedIn(fn),
     };
 }

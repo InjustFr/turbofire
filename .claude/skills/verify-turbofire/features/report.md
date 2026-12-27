@@ -18,6 +18,8 @@ Run `orders.php` with `turbofire run`, then `report` on the printed path: `array
 
 For a sampled profile, record a Node script with and without `TURBOFIRE_COUNTS=1` (see `record-a-node-script.md`) and `report` both: every time and memory figure has a `~`, the script's functions are in the inclusive ranking, the four parts add up to the length in `--json`, and without counts no cell shows 0 calls and there is no calls ranking.
 
+A Node sample also lists, under the self time ranking, the lines of each function's own time with their share; a profile without `lines` shows nothing about them.
+
 For `--compare`, copy `orders.php` to the scratch folder, trace it, make one change with a known effect (for example render each load twice, which doubles the calls of `render` and `Order::total`, and add two lines above the closures), trace it again and compare: the call differences match what the change implies, and no function is new or gone because lines moved. `make test-run` does it with closures and `eval` code.
 
 ## Gotchas
