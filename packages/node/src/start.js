@@ -15,7 +15,7 @@ function scriptLabel() {
 
 export function start(traced, token) {
     const recorder = createRecorder({
-        outputDir: resolve(process.env.TURBOFIRE_OUTPUT_DIR || '/tmp/turbofire'),
+        outputDir: process.env.TURBOFIRE_OUTPUT_DIR ? resolve(process.env.TURBOFIRE_OUTPUT_DIR) : null,
         counts: process.env.TURBOFIRE_COUNTS === '1',
         label: scriptLabel(),
     });

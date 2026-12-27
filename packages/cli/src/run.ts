@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { constants } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -30,15 +30,15 @@ function probe(options: string[]): Probe {
     return answer === -1 ? [false, '', ''] : (JSON.parse(stdout.slice(answer + MARKER.length).split('\n')[0] ?? '') as Probe);
 }
 
-function prepare(script: string): { options: string[]; folder: string; binary: string } {
+function prepare(script: string): { options: string[]; folder: string; chosen: boolean; binary: string } {
     const stats = statSync(script, { throwIfNoEntry: false });
     if (stats?.isDirectory()) throw new Refusal(`${script}: it is a folder, not a script`);
     if (!stats?.isFile()) throw new Refusal(`${script}: no such script file`);
-    const { options, loaded, folder, binary } = detect();
+    const { options, loaded, folder, chosen, binary } = detect();
     if (!loaded) {
         throw new Refusal(`the Turbofire extension is not loadable by this php; build it with: make extension (run it in ${REPOSITORY})`);
     }
-    return { options, folder, binary };
+    return { options, folder, chosen, binary };
 }
 
 function detect() {
@@ -48,7 +48,8 @@ function detect() {
         options.push('-d', `extension=${EXTENSION}`);
         [loaded, folder, binary] = probe(options);
     }
-    return { options, loaded, folder: resolve((loaded && folder) || '/tmp/turbofire'), binary };
+    const chosen = loaded && folder !== '';
+    return { options, loaded, folder: resolve(chosen ? folder : '/tmp/turbofire'), chosen, binary };
 }
 
 export function profileFolder(): string {
@@ -59,11 +60,31 @@ export function profileFolder(): string {
     }
 }
 
-function privateFolder(folder: string): string {
+function guard(folder: string, made: boolean): void {
+    const user = process.geteuid?.();
+    if (user === undefined) return;
+    const entry = lstatSync(folder, { throwIfNoEntry: false });
+    const found = entry?.uid === user ? statSync(folder, { throwIfNoEntry: false }) : entry;
+    if (found === undefined && !made) return;
+    let reason;
+    if (found === undefined) reason = 'cannot be checked';
+    else if (found.uid !== user) reason = 'belongs to another user';
+    else if (found.mode & 0o022) reason = 'is writable by others';
+    if (reason) throw new Refusal(`${folder} ${reason}, nothing is recorded; choose a folder with turbofire.output_dir`);
+}
+
+function privateFolder(folder: string, chosen: boolean): string {
     try {
-        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        let made = false;
+        try {
+            mkdirSync(folder, { recursive: true, mode: 0o700 });
+            made = true;
+        } finally {
+            if (!chosen) guard(folder, made);
+        }
         return mkdtempSync(join(folder, '.run-'));
     } catch (error) {
+        if (error instanceof Refusal) throw error;
         throw new Refusal(`the profile folder ${folder} cannot be created or written (${(error as NodeJS.ErrnoException).code ?? 'error'})`);
     }
 }
@@ -142,8 +163,8 @@ function quoted(path: string): string {
 
 export async function run(script: string, args: string[]): Promise<number> {
     try {
-        const { options, folder, binary } = prepare(script);
-        const runFolder = privateFolder(folder);
+        const { options, folder, chosen, binary } = prepare(script);
+        const runFolder = privateFolder(folder, chosen);
         const code = await trace(options, binary, runFolder, script, args);
         const profiles = collect(runFolder, folder);
         if (profiles.length === 0) say(`no profile was written in ${folder} (script killed, or folder full or not writable)`);
