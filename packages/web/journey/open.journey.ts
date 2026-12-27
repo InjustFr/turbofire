@@ -51,6 +51,26 @@ function deep(levels: number, deepest = 1): string {
     });
 }
 
+const rarely = JSON.stringify({
+    format: 'turbofire/1',
+    runtime: 'php',
+    runtimeVersion: '8.5.0',
+    mode: 'trace',
+    createdAt: 1,
+    label: 'rarely.php',
+    time: 103,
+    peakMemory: 0,
+    droppedCalls: 0,
+    outside: [0, 0, 0],
+    functions: [['rarely.php', '/rarely.php', 1], ['big', '/rarely.php', 2], ['leaf', '/rarely.php', 3]],
+    nodes: [
+        [-1, 0, 1, 1, 0, 0],
+        [0, 1, 1, 1, 0, 0],
+        [1, 2, 1, 100, 0, 0],
+        [-1, 2, 1, 1, 0, 0],
+    ],
+});
+
 const namespaced = 'App\\Infrastructure\\Persistence\\';
 const longNames = JSON.stringify({
     format: 'turbofire/1',
@@ -90,6 +110,7 @@ test.beforeAll(async () => {
     writeFileSync(join(profiles, 'broken.json'), '{"format":"turbofire/1","runtime":"php","mode":"trace",');
     writeFileSync(join(profiles, 'deep.json'), deep(20));
     writeFileSync(join(profiles, 'long.json'), longNames);
+    writeFileSync(join(profiles, 'rarely.json'), rarely);
     server = spawn(bin, ['open', before]);
     address = await new Promise((done, failed) => {
         let output = '';
@@ -325,6 +346,13 @@ test('the call graph and the flame graph page with the keyboard only', async ({ 
     await expect(page.getByRole('heading', { name: 'Zoomed block: graphs.php' })).toBeVisible();
     await press(page, 'Memory', 'button');
     await expect(page).toHaveURL(/measure=memory/);
+});
+
+test('a caller revealed around a function takes the focus', async ({ page }) => {
+    await view(page, 'calls', 'rarely.json&fn=2');
+    await box(page, '1 more caller').focus();
+    await page.keyboard.press('Enter');
+    await expect(box(page, 'The script or request')).toBeFocused();
 });
 
 test('the call graph stays one tab stop with long names', async ({ page }) => {

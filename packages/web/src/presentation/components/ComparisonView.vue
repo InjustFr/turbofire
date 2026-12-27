@@ -147,7 +147,7 @@ function retry(): void {
                             </strong>
                             <span v-if="row.status !== 'both'" class="mark">{{ t(row.status === 'new' ? 'compare.isNew' : 'compare.isGone') }}</span>
                             <small v-if="row.twin" class="file">
-                                <FullName v-if="row.file !== null" :text="row.file" :most="narrow ? 20 : 72" />
+                                <FullName v-if="row.file !== null" :text="row.file" />
                                 <template v-else>{{ t('table.builtIn') }}</template>
                             </small>
                             <small v-if="row.groupedBefore > 1 || row.groupedAfter > 1">
@@ -173,6 +173,11 @@ function retry(): void {
 .file {
     display: block;
     color: var(--muted);
+}
+
+.file :deep(.name__part) {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .only {

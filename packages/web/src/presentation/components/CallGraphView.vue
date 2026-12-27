@@ -38,11 +38,19 @@ watch(
 );
 const order = computed(() => address.linkOrder<CallSortKey>('calls', SORTS));
 
+let visited: { profile: string; fn: number | null } = { profile: '', fn: null };
+function lastChosen(): number | null {
+    const profile = address.profile.value;
+    if (fn.value !== null) visited = { profile, fn: fn.value };
+    return visited.profile === profile ? visited.fn : null;
+}
+
 const { data, failure, loading, retry } = useWorker('calls', () => ({
     profile: address.profile.value,
     measure: measure.value,
     fn: fn.value,
     opened: [...(fn.value === null ? opened.value : beside.value)],
+    last: lastChosen(),
     ...order.value,
 }));
 watchEffect(() => {

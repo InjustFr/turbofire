@@ -118,19 +118,20 @@ export interface CallsWanted {
     measure: Measure;
     fn: number | null;
     opened: string[];
+    last?: number | null;
     sort: CallSortKey;
     dir: Direction;
     page: number;
 }
 
-export function callsPage(loaded: Loaded, { measure, fn, opened, sort, dir, page: wanted }: CallsWanted): CallsPage | null {
+export function callsPage(loaded: Loaded, { measure, fn, opened, last, sort, dir, page: wanted }: CallsWanted): CallsPage | null {
     const { functions, entry } = loaded;
     if (fn !== null && !functions[fn]) return null;
     const { drawable, facts: known } = facts(loaded, measure);
     const { total, marked } = known;
     const chosen = fn === null ? null : named(functions, fn);
     if (!drawable) return { ...known, chosen, drawing: null, rows: page<CallRow>([], 1) };
-    const graph = { functions, measure, total, marked, path: markedPath(loaded, measure, marked), entry, opened };
+    const graph = { functions, measure, total, marked, path: markedPath(loaded, measure, marked), entry, opened, last: last ?? null };
     const drawing = fn === null ? callGraph(graph) : around(graph, fn);
     return { ...known, chosen, drawing, rows: callRows(loaded, measure, fn, sort, dir, wanted) };
 }

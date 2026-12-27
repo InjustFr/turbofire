@@ -16,6 +16,7 @@ export interface Wanted {
     path: number[];
     entry: number | null;
     opened: string[];
+    last?: number | null;
 }
 
 function sum(links: Link[], measure: Measure): { calls: number | null; value: number } {
@@ -88,12 +89,11 @@ function otherCallers(wanted: Wanted, boxes: Box[], boxOf: Map<number, number>, 
     }));
 }
 
-function folding({ entry, marked, path }: Wanted, parents: Map<number, number | null>, children: Map<number | null, number[]>): Map<number, number[]> {
-    const safe = new Set([entry, marked, marked === null ? null : path[path.indexOf(marked) - 1]]);
-    const single = (id: number): boolean => children.get(id)?.length === 1;
+function folding({ entry, marked, path, last }: Wanted, parents: Map<number, number | null>, children: Map<number | null, number[]>, revealed: number[]): Map<number, number[]> {
+    const safe = new Set([entry, marked, marked === null ? null : path[path.indexOf(marked) - 1], last, ...revealed]);
     const foldable = (id: number): boolean => {
         const up = parents.get(id);
-        return up !== null && up !== undefined && single(up) && single(id) && !safe.has(id);
+        return up !== null && up !== undefined && children.get(up)?.length === 1 && !safe.has(id);
     };
     const runs: number[][] = [];
     const leaves: { chain: Set<number>; length: number }[] = [];
@@ -105,7 +105,7 @@ function folding({ entry, marked, path }: Wanted, parents: Map<number, number | 
         }
         if (!foldable(id) || foldable(up as number)) continue;
         const run: number[] = [];
-        for (let at = id; foldable(at); at = (children.get(at) as number[])[0] as number) run.push(at);
+        for (let at: number | undefined = id; at !== undefined && foldable(at); at = children.get(at)?.[0]) run.push(at);
         if (run.length > 1) runs.push(run);
     }
     const folds = new Map<number, number[]>();
@@ -173,6 +173,7 @@ export function callGraph(wanted: Wanted): CallDrawing {
     };
     const hidden = (id: number): Link[] => fn(id).callees.filter(({ other }) => other !== null && !parents.has(other));
 
+    const revealed: number[] = [];
     for (const key of opened) {
         const from = key === 'top' ? null : Number(key);
         if (from !== null && !parents.has(from)) continue;
@@ -188,6 +189,7 @@ export function callGraph(wanted: Wanted): CallDrawing {
             }
             const first = fn(id).callers[0]?.other ?? null;
             parents.set(id, first !== null && first !== id && parents.has(first) ? first : from);
+            revealed.push(id);
         }
     }
 
@@ -201,7 +203,7 @@ export function callGraph(wanted: Wanted): CallDrawing {
         }
     }
 
-    const folds = folding(wanted, parents, children);
+    const folds = folding(wanted, parents, children, revealed);
     const boxes: Box[] = [];
     const boxOf = new Map<number, number>();
     let column = 0;
@@ -300,6 +302,13 @@ export function around(wanted: Wanted, chosen: number): CallDrawing {
     };
     add('callers', callers.drawn);
     add('callees', callees.drawn);
+    wanted.path.forEach((to, at) => {
+        const from = wanted.path[at - 1];
+        if (from === undefined || from === chosen || to === chosen) return;
+        const [start, end] = [boxOf.get(from), boxOf.get(to)];
+        const link = (functions[from] as Fn).callees.find((each) => each.other === to);
+        if (start !== undefined && end !== undefined && link) lines.push({ from: start, to: end, calls: link.calls, value: link[measure], marked: true, under: false });
+    });
     const others = boxes.flatMap((box, index) => (box.parent === 0 && box.id !== null ? otherCallers(wanted, boxes, boxOf, index, chosen) : []));
     return { boxes, lines, others, top: null, full };
 }

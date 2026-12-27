@@ -195,13 +195,10 @@ async function move(event: KeyboardEvent): Promise<void> {
                     <span class="flame__text" aria-hidden="true">
                         <span class="flame__fit" />
                         <span class="flame__time">{{ figure(block.value, measure) }}</span>
-                        <span class="flame__name">
-                            <span class="flame__fit" />
-                            <span v-if="block.id === null" class="flame__part">{{ t('flame.more', { count: count(block.grouped) }) }}</span>
-                            <template v-else>
-                                <span v-for="(part, at) in blockParts(nameOf(block)).reverse()" :key="at" class="flame__part">{{ part }}</span>
-                            </template>
-                        </span>
+                        <span v-if="block.id === null" class="flame__part">{{ t('flame.more', { count: count(block.grouped) }) }}</span>
+                        <template v-else>
+                            <span v-for="(part, at) in blockParts(nameOf(block)).reverse()" :key="at" class="flame__part">{{ part }}</span>
+                        </template>
                     </span>
                 </button>
             </div>
@@ -337,23 +334,10 @@ async function move(event: KeyboardEvent): Promise<void> {
     flex-direction: row-reverse;
     flex-wrap: wrap;
     justify-content: flex-end;
-    column-gap: var(--space-8);
     height: 1.25rem;
     margin-inline: var(--space-8);
     overflow: hidden;
     line-height: 1.25rem;
-}
-
-.flame__name {
-    display: flex;
-    flex: 1 1 0;
-    max-width: max-content;
-    flex-direction: row-reverse;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    min-width: 0;
-    height: 1.25rem;
-    overflow: hidden;
 }
 
 .flame__fit {
@@ -364,6 +348,10 @@ async function move(event: KeyboardEvent): Promise<void> {
 .flame__part,
 .flame__time {
     white-space: pre;
+}
+
+.flame__time + .flame__part {
+    margin-right: var(--space-8);
 }
 
 .flame__caption {
@@ -390,27 +378,47 @@ async function move(event: KeyboardEvent): Promise<void> {
     overflow-wrap: anywhere;
 }
 
-@media (width >= 64rem) {
-    .flame__caption--one {
-        flex-wrap: nowrap;
-    }
-
-    .flame__caption--one .flame__line {
-        flex-wrap: nowrap;
-        overflow: hidden;
-        white-space: nowrap;
-    }
-
-    .flame__caption--one .flame__now {
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-}
-
 .flame__legend {
     display: flex;
     gap: var(--space-8);
     align-items: center;
+    min-width: 0;
+}
+
+.flame__legend > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.flame__legend :deep(.name__part) {
+    white-space: normal;
+}
+
+@media (width >= 90rem) {
+    .flame__caption--one,
+    .flame__caption--one .flame__line {
+        flex-wrap: nowrap;
+    }
+
+    .flame__caption--one .flame__line > span {
+        flex: none;
+    }
+
+    .flame__caption--one .flame__line > .flame__legend,
+    .flame__caption--one .flame__line > .flame__now {
+        flex: 0 1 auto;
+    }
+
+    .flame__caption--one .flame__legend > span:last-child,
+    .flame__caption--one .flame__now {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .flame__caption--one .flame__legend :deep(.name__part) {
+        white-space: nowrap;
+    }
 }
 
 .flame__swatch {

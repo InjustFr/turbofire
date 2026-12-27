@@ -48,6 +48,7 @@ function nameLines(name: string): string[] {
     let first = '';
     while (parts.length > 1 && first.length + (parts[0] as string).length <= LETTERS) first += parts.shift() as string;
     first ||= short.slice(0, LETTERS);
+    if (short.length <= 2 * LETTERS && short.length - first.length > LETTERS) first = short.slice(0, short.length - LETTERS);
     const rest = short.slice(first.length);
     return [first, rest.length <= LETTERS ? rest : `…${rest.slice(1 - LETTERS)}`];
 }
@@ -76,6 +77,15 @@ interface Node {
     height: number;
 }
 
+type Place = { x: number; y: number; height: number; bottom: number };
+
+function gutter(place: Place[], line: Line): string {
+    const from = place[line.from] as Place;
+    const to = place[line.to] as Place;
+    const over = Math.max(APART / 8, to.y - LABEL - 0.25);
+    return `M${from.x + WIDTH / 2} ${from.y + from.height} V${from.bottom + 0.375} H${to.x - APART / 2} V${over} H${to.x + WIDTH / 2} V${to.y}`;
+}
+
 const layout = computed(() => {
     const { boxes, lines, top } = props.drawing;
     const contents = boxes.map(content);
@@ -85,10 +95,12 @@ const layout = computed(() => {
     boxes.forEach((box, index) => (tallest[box.level] = Math.max(tallest[box.level] ?? 0, heights[index] ?? 0)));
     const upper = new Array<number>(levels).fill(0);
     const lower = new Array<number>(levels).fill(0);
+    const across = (line: Line): boolean => !line.under && (props.chosen === null || line.to !== 0);
     for (const line of lines) {
-        if (line.under) upper[(boxes[line.to] as Box).level] = LABEL;
-        else if (props.chosen !== null) lower[(boxes[line.from] as Box).level] = LABEL;
+        if (line.under || across(line)) upper[(boxes[line.to] as Box).level] = LABEL;
+        else lower[(boxes[line.from] as Box).level] = LABEL;
     }
+    for (const line of props.drawing.others) upper[(boxes[line.to] as Box).level] = LABEL;
     const tops: number[] = [];
     let y = boxes.some((box) => box.above) ? MORE_HEIGHT / 2 : 0;
     for (let level = 0; level < levels; level++) {
@@ -112,16 +124,21 @@ const layout = computed(() => {
         if (box.below) nodes.push(button(at, 'below', box.below));
     });
     let columns = boxes.reduce((most, box) => Math.max(most, box.column + 1), 0);
-    if (top) nodes.push({ key: 'more top', at: -1, side: 'top', more: top, level: 0, x: left(columns++), y: tops[0] ?? 0, width: MORE_WIDTH, height: MORE_HEIGHT });
+    if (top) {
+        const at = boxes.reduce((most, box) => (box.level === 0 ? Math.max(most, box.column + 1) : most), 0);
+        nodes.push({ key: 'more top', at: -1, side: 'top', more: top, level: 0, x: left(at), y: tops[0] ?? 0, width: MORE_WIDTH, height: MORE_HEIGHT });
+        columns = Math.max(columns, at + 1);
+    }
 
     const labels = lines.flatMap((line) => {
-        if (!line.under && props.chosen === null) return [];
+        if (across(line)) return [];
         const at = place[line.under ? line.to : line.from] as (typeof place)[number];
         return [{ key: `${line.from} ${line.to}`, x: at.x, y: line.under ? at.y - LABEL : at.y + at.height, text: figures(line, written), marked: line.marked }];
     });
     const structure = lines.map((line) => {
         const from = place[line.from] as (typeof place)[number];
         const to = place[line.to] as (typeof place)[number];
+        if (across(line)) return { d: gutter(place, line), marked: line.marked };
         const start = `M${from.x + WIDTH / 2} ${from.y + from.height}`;
         return { d: `${start} V${from.bottom + 0.75} H${to.x + WIDTH / 2} V${to.y}`, marked: line.marked };
     });
@@ -134,14 +151,7 @@ const reached = computed(() => layout.value.nodes.find((node) => node.key === sh
 const others = computed(() => {
     const node = reached.value;
     if (node?.side !== 'box') return [];
-    const { place } = layout.value;
-    return props.drawing.others
-        .filter((line) => line.to === node.at)
-        .map((line) => {
-            const from = place[line.from] as (typeof place)[number];
-            const to = place[line.to] as (typeof place)[number];
-            return `M${from.x + WIDTH / 2} ${from.y + from.height} V${from.bottom + 0.375} H${to.x - APART / 2} V${to.y - LABEL - 0.25} H${to.x + WIDTH / 2} V${to.y}`;
-        });
+    return props.drawing.others.filter((line) => line.to === node.at).map((line) => gutter(layout.value.place, line));
 });
 
 const incoming = computed(() => {
@@ -241,6 +251,7 @@ function reveal(): void {
 }
 
 function focus(index: number): void {
+    element(index)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     element(index)?.focus();
 }
 
@@ -259,7 +270,7 @@ let seen = props.chosen;
 let measured = props.measure;
 watch(
     () => props.drawing,
-    async (now, before) => {
+    async (_, before) => {
         hovered.value = '';
         focusedKey.value = '';
         const target = props.chosen ?? seen;
@@ -275,8 +286,8 @@ watch(
         } else if (opening.startsWith('fold ')) {
             focus(nodeWhere((box) => box.key === opening.slice(5)));
         } else if (opening) {
-            const known = new Set(before.boxes.flatMap((box) => [box.id, ...box.folded]));
-            const added = nodeWhere((box) => now.boxes.includes(box) && box.id !== null && !known.has(box.id));
+            const known = new Set(before.boxes.flatMap((box) => [box.key, ...box.folded.map(String)]));
+            const added = nodeWhere((box) => box.kind !== 'fold' && !known.has(box.key));
             if (added !== -1) focus(added);
         } else if (remeasured && props.chosen === null) reveal();
         opening = '';

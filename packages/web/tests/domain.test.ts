@@ -260,9 +260,25 @@ describe('the call graph', () => {
         const folded = callGraph({ ...wanted, functions, marked: 11, path });
         expect(names(folded.boxes)).toEqual(['f0', '~9', 'f10', 'f11']);
         expect(folded.lines.map((line) => [line.from, line.to, line.marked])).toEqual([[0, 1, true], [1, 2, true], [2, 3, true]]);
-        expect(callGraph({ ...wanted, functions, marked: 5, path: path.slice(0, 6) }).boxes.map((box) => box.id)).toEqual([0, 1, 2, 3, 4, 5, null, 11]);
+        expect(callGraph({ ...wanted, functions, marked: 5, path: path.slice(0, 6) }).boxes.map((box) => box.id)).toEqual([0, 1, 2, 3, 4, 5, null]);
+        expect(callGraph({ ...wanted, functions, last: 6 }).boxes.map((box) => box.id)).toContain(6);
         expect(callGraph({ ...wanted, functions, opened: ['fold 1'] }).boxes).toHaveLength(12);
         expect(callGraph({ ...wanted, functions: chain(8) }).boxes).toHaveLength(8);
+    });
+
+    it('folds runs that end on a fork or a leaf, but never a function a button revealed', () => {
+        const calls: [number | null, number, number][] = [[null, 0, 1000]];
+        for (let fork = 0; fork < 16; fork += 4) calls.push([fork, fork + 1, 500], [fork + 1, fork + 2, 400], [fork + 2, fork + 3, 300], [fork + 2, fork + 4, 300]);
+        const forks = callGraph({ ...wanted, functions: program(calls, new Array<number>(17).fill(500)) });
+        expect(names(forks.boxes).filter((name) => name === '~2')).toHaveLength(4);
+        const leaf = program([...Array.from({ length: 10 }, (_, id): [number | null, number, number] => [id === 0 ? null : id - 1, id, id === 9 ? 1 : 500])], [...new Array<number>(9).fill(500), 1]);
+        expect(callGraph({ ...wanted, functions: leaf, opened: ['8'] }).boxes.at(-1)?.id).toBe(9);
+    });
+
+    it('draws the path between two boxes around a chosen function', () => {
+        const functions = program([[null, 0, 1000], [0, 1, 900], [1, 2, 400], [1, 3, 500], [2, 3, 300]], [1000, 900, 400, 800]);
+        const { boxes, lines } = around({ ...wanted, functions, marked: 3, path: [0, 1, 3] }, 2);
+        expect(lines.filter((line) => line.marked).map((line) => [boxes[line.from]?.id, boxes[line.to]?.id, line.under])).toEqual([[1, 3, false]]);
     });
 
     it('never removes a drawn function around a chosen one when a button is opened', () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { NODE_PROFILE } from '../../profile/tests/node-profile.ts';
 import { PHP_PROFILE, PHP_SAMPLE_PROFILE } from '../../profile/tests/php-profile.ts';
 import { callsPage, flamePage } from '../src/infrastructure/graphs.ts';
-import { detail, load, overview } from '../src/infrastructure/store.ts';
+import { comparison, detail, differenceDetail, differencePage, load, overview } from '../src/infrastructure/store.ts';
 
 const ORDER = { page: 1, sort: 'call', dir: 'desc' } as const;
 
@@ -33,6 +33,31 @@ describe('the figures of the page', () => {
         expect(shown.sentence.target?.name).toBe('work');
         expect(shown.garbage).toBe(0.6);
         expect(shown.table.rows.map((row) => row.name)).toEqual(['(garbage collector)', 'run.js', 'work']);
+    });
+
+    it('tell two functions of the same name apart by their file in a comparison', () => {
+        const calling = (time: number): string =>
+            JSON.stringify({
+                format: 'turbofire/1',
+                runtime: 'php',
+                runtimeVersion: '8.5.0',
+                mode: 'trace',
+                createdAt: 1,
+                label: 'GET /',
+                time: 2 * time + 2,
+                peakMemory: 0,
+                droppedCalls: 0,
+                outside: [0, 0, 0],
+                functions: [['A::x', '/a.php', 1], ['A::x', '/b.php', 1], ['z', '/z.php', 1]],
+                nodes: [[-1, 0, 1, 1, 0, 0], [-1, 1, 1, 1, 0, 0], [0, 2, 1, time, 0, 0], [1, 2, 1, time, 0, 0]],
+            });
+        const compared = comparison(calling(1), calling(9));
+        if (compared === 'tooManyFunctions') throw new Error(compared);
+        const rows = differencePage(compared, 'name', 'asc', 'all', 1).rows;
+        expect(rows.map((row) => [row.name, row.file, row.twin])).toEqual([['A::x', '/a.php', true], ['A::x', '/b.php', true], ['z', '/z.php', false]]);
+        const z = differenceDetail(compared, rows[2]?.id ?? -1, 1);
+        expect(z?.fn.twin).toBe(false);
+        expect(z?.callers.rows.map((caller) => [caller.file, caller.twin])).toEqual([['/a.php', true], ['/b.php', true]]);
     });
 
     it('are estimated, with blank counts and callers by time, for a sampled profile', () => {

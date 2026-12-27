@@ -120,6 +120,11 @@ function sort(key: string): void {
     .functions :deep(.table__box--caller) {
         max-width: 12vw;
     }
+
+    .functions :deep(.table__box .name__part) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
 }
 
 .function {
