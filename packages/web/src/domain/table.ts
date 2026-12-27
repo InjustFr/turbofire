@@ -50,7 +50,7 @@ export function order(count: number, key: (id: number) => Key, direction: Direct
     return ids;
 }
 
-export const sortOf = ({ memory }: Summary, key: SortKey): SortKey => (key === 'memory' && memory === null ? 'call' : key);
+export const sortOf = ({ memory }: Summary, key: SortKey): SortKey => (memory === null && ['memory', 'calls', 'timePerCall'].includes(key) ? 'call' : key);
 
 export function sortKey(functions: Fn[], key: SortKey, caller: (id: number) => string | null): (id: number) => number | string | null {
     return (id) => {

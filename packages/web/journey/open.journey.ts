@@ -434,13 +434,15 @@ test('a sampled PHP profile shows estimated times and no memory, on a narrow scr
     await view(page, 'overview', 'sampled.json');
     await expect(say(page)).toContainText('an estimated');
     await expect(page.getByLabel('Main figures')).toContainText('Sampling does not measure it.');
+    await expect(page.getByLabel('Main figures')).toContainText('Sampling PHP does not count them.');
+    await expect(page.getByRole('columnheader', { name: /calls|per call/i })).toHaveCount(0);
     await noMemory();
     await whole('.say');
     await fits();
     await press(page, `${longClass}::format`, 'link', '.cards');
     await expect(headline(page)).toContainText('::format');
-    await expect(page.locator('.detail__figures')).not.toContainText(/memory|growth/i);
-    await expect(page.getByText('a sampled PHP profile has no call counts and no time per call')).toBeVisible();
+    await expect(page.locator('.detail__figures')).not.toContainText(/memory|growth|calls|per call/i);
+    await expect(page.getByText('A sampled PHP profile has no call counts and no time per call')).toBeVisible();
     await noMemory();
     await whole('h1');
     await fits();

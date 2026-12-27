@@ -56,6 +56,7 @@ export const en = {
         estimated: 'estimated',
         noPeak: 'Sampling does not measure it.',
         noCalls: 'Not every call is counted in a sampled profile.',
+        neverCalls: 'Sampling PHP does not count them.',
     },
     flame: {
         title: 'Flame graph',
@@ -192,7 +193,7 @@ export const en = {
         slowest: 'Slowest',
         blankCalls: 'A blank count is unknown: counts were off, or the function is async, a generator, the top level of a file, native or Node’s own, started before the recording, or could not be matched. No count per caller exists in a sampled profile.',
         blankPeak: 'Sampling measures no time per call and no peak growth, so they stay blank.',
-        blankTimes: 'A blank figure is unknown: a sampled PHP profile has no call counts and no time per call.',
+        blankTimes: 'A sampled PHP profile has no call counts and no time per call.',
     },
     pager: { label: 'Pages', first: 'First', previous: 'Previous', next: 'Next', last: 'Last', page: 'Page', of: 'of {count}' },
     fn: {
