@@ -12,9 +12,11 @@ IMAGES = {"worker": "WORKER_IMAGE", "owner": "PHP_IMAGE", "image": "BASE_IMAGE",
 
 def output(command, **options):
     try:
-        return subprocess.run(command, capture_output=True, text=True, **options).stdout.strip()
+        return subprocess.run(command, capture_output=True, text=True, timeout=60, **options).stdout.strip()
     except FileNotFoundError:
         return ""
+    except subprocess.TimeoutExpired:
+        sys.exit("once: no answer in 60 s from: " + " ".join(command))
 
 
 def key(target, paths):
