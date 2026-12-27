@@ -324,6 +324,8 @@ test('the call graph and the flame graph page with the mouse', async ({ page }) 
     await expect(page.getByText(/Dark outline: the function with the most memory, str_repeat/)).toBeVisible();
     await page.getByRole('link', { name: 'Call graph' }).click();
     await expect(box(page, 'str_repeat')).toHaveAccessibleName(/Most memory/);
+    await view(page, 'calls', `${graphs}&fn=9999&measure=memory`);
+    await expect(page.getByRole('link', { name: 'Back to the whole graph' })).toHaveAttribute('href', /measure=memory/);
 });
 
 async function tabTo(page: Page, wanted: ReturnType<typeof box>): Promise<void> {

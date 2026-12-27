@@ -65,7 +65,7 @@ const reason = computed(() => {
     return t(shown.summary.sampled ? 'measure.noAllocation' : 'measure.noGrowth');
 });
 
-const kept = (query: Record<string, string | number>) => ({ profile: address.profile.value, ...(data.value?.measure === 'memory' ? { measure: 'memory' } : {}), ...query });
+const kept = (query: Record<string, string | number>) => ({ profile: address.profile.value, ...((data.value?.measure ?? measure.value) === 'memory' ? { measure: 'memory' } : {}), ...query });
 const toCalls = (entry: Named) => address.to('/calls', kept({ fn: entry.id }));
 
 const columns = computed<Column[]>(() => {
