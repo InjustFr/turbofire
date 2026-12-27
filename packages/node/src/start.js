@@ -50,14 +50,14 @@ export function start(traced, token) {
         get recording() {
             return recorder.recording;
         },
-        start() {
-            recorder.start();
+        start(atLaunch = false) {
+            recorder.start(atLaunch);
             for (const signal of SIGNALS) process.prependListener(signal, onSignal);
             Reflect.set(process, '_kill', beforeSelfKill);
         },
-        stop() {
+        stop(ending = false) {
             try {
-                return recorder.stop();
+                return recorder.stop(ending);
             } finally {
                 release();
             }
@@ -67,7 +67,7 @@ export function start(traced, token) {
     function finish() {
         if (!recorder.recording) return;
         try {
-            control.stop();
+            control.stop(true);
         } catch (error) {
             warn('cannot write the profile', error);
         }
@@ -76,7 +76,7 @@ export function start(traced, token) {
     process.on('exit', finish);
     if (traced) {
         try {
-            control.start();
+            control.start(true);
         } catch (error) {
             warn('cannot record', error);
         }

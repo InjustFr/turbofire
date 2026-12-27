@@ -125,6 +125,41 @@ describe('report on a sampled profile', () => {
         expect(stdout).not.toContain('|');
     });
 
+    const INLINED: [SampleEntry[], SampleNode[], object] = [
+        [['handler', '/app/server.js', 5, null], ['primes', '/app/server.js', 1, null]],
+        [[-1, 0, 100, 0], [0, 1, 10, 0]],
+        { lines: [[0, 10, [[3, 6, true, ['primes', 3]], [7, 3, false, null], [530, 1, true, null]]]] },
+    ];
+
+    it('gives the lines of the self time, and says which are in inlined code', () => {
+        const path = profile(...INLINED);
+        const [handler, primes] = (json(path)['rankings'] as unknown as { selfTime: Record<string, unknown>[] }).selfTime;
+        const stdout = run([path]);
+
+        expect(handler?.['lines']).toEqual([
+            { line: 3, estimatedSelfTimeShare: 0.6, outsideFunction: true, possibleFunction: { name: 'primes', line: 3 } },
+            { line: 7, estimatedSelfTimeShare: 0.3, outsideFunction: false, possibleFunction: null },
+            { line: 530, estimatedSelfTimeShare: 0.1, outsideFunction: true, possibleFunction: null },
+        ]);
+        expect(primes).not.toHaveProperty('lines');
+        expect(stdout).toContain('Lines of the self time of `handler` (row 1 of the table above), with their estimated share of it:');
+        expect(stdout).toContain('| 3 | ~60% | outside the function: this time is in code V8 inlined into it, possibly `primes` (declared on line 3) |');
+        expect(stdout).toContain('| 7 | ~30% |  |');
+        expect(stdout).toContain('| 530 | ~10% | outside the function: this time is in code V8 inlined into it |');
+        expect(stdout).not.toContain('Lines of the self time of `primes`');
+    });
+
+    it('mentions no inlining when every line is inside its function', () => {
+        const stdout = run([profile(INLINED[0], INLINED[1], { lines: [[0, 4, [[7, 3, false, null], [8, 1, false, null]]]] })]);
+
+        expect(stdout).toContain('| Line | Share |\n');
+        expect(stdout).not.toMatch(/inlined/i);
+    });
+
+    it('says nothing about lines for a profile without them', () => {
+        expect(run([profile([], [], JSON.parse(NODE_PROFILE) as object)])).not.toMatch(/Lines of|inlined/);
+    });
+
     it('keeps the order stable on ties, whatever the order in the file', () => {
         const entry = (name: string): SampleEntry => [name, '/app/run.js', 1, null];
         const nodes: SampleNode[] = [
@@ -141,15 +176,17 @@ describe('report on a sampled profile', () => {
 
     it('keeps hostile names as plain text in their cells', () => {
         const name = 'a|b`<x>[y](z)*\\\n# h\u001b\u007f\u009b\u202e\u2028\0\\';
-        const path = profile([[name, `/app/${name}`, 3, 1]], [[-1, 0, 5, 1]], { label: name, counts: true });
+        const lines = [[0, 1, [[1, 1, true, [name, 1]]]]];
+        const path = profile([[name, `/app/${name}`, 3, 1]], [[-1, 0, 5, 1]], { label: name, counts: true, lines });
         for (const args of [[], ['--json']]) {
             expect(run([path, ...args]).replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
         }
         const rows = run([path])
             .split('\n')
             .filter((line) => line.startsWith('|'));
-        expect(rows).toHaveLength(12);
-        for (const line of rows) expect(line.match(/(?<!\\)\|/g)).toHaveLength(8);
+        expect(rows).toHaveLength(15);
+        const widths = rows.map((line) => line.match(/(?<!\\)\|/g)?.length);
+        expect([widths.filter((width) => width === 8).length, widths.filter((width) => width === 4).length]).toEqual([12, 3]);
         expect(run([path])).toContain('\n\n``a|b`<x>');
     });
 
@@ -157,7 +194,8 @@ describe('report on a sampled profile', () => {
         const long = (index: number): string => `${character.repeat(5000)}${index}`;
         const functions = Array.from({ length: 60 }, (_, index): SampleEntry => [long(index), long(index), 123456, 200_000 + index]);
         const nodes = functions.map((_, index): SampleNode => [index - 1, index, 1000 + ((index * 13) % 60), 60 - index]);
-        const path = profile(functions, nodes, { label: long(0), runtime: long(1), runtimeVersion: long(2), counts: true });
+        const lines = functions.map((_, index) => [index, 5, [1, 2, 3, 4, 5].map((at) => [at, 1, true, [long(at), at]])]);
+        const path = profile(functions, nodes, { label: long(0), runtime: long(1), runtimeVersion: long(2), counts: true, lines });
         for (const args of [[], ['--json']]) {
             const stdout = run([path, ...args]);
             expect(Buffer.byteLength(stdout)).toBeLessThan(64 * 1024);

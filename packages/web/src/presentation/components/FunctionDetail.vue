@@ -54,6 +54,15 @@ const figures = computed(() => {
               ]),
     ];
 });
+const lines = computed(() => {
+    const own = data.value?.fn.own;
+    return own ? own.lines.map((line) => ({ ...line, share: line.samples / own.samples })) : [];
+});
+const lineColumns = computed<Column[]>(() => [
+    { key: 'line', label: t('fn.line'), numeric: true },
+    { key: 'share', label: t('fn.lineShare'), numeric: true },
+    ...(lines.value.some((line) => line.outside) ? [{ key: 'inlined', label: t('fn.where') }] : []),
+]);
 const lists = computed(() =>
     (['callers', 'callees'] as const).map((key) => ({
         key,
@@ -116,6 +125,22 @@ function inOrder(list: 'callers' | 'callees'): void {
         </dl>
         <NoteLine v-if="data.summary.sampled">{{ data.summary.memory === null ? t('table.blankTimes') : `${t('table.blankPeak')} ${t('table.blankCalls')}` }}</NoteLine>
         <NoteLine v-if="data.summary.sampled && inCallOrder">{{ t('order.sampled') }}</NoteLine>
+        <section v-if="lines.length > 0" class="panel detail__own">
+            <h2>{{ t('fn.lines') }}</h2>
+            <DataTable :label="t('fn.lines')" :columns="lineColumns" :rows="lines" :row-key="(row) => row.line">
+                <template #cell="{ row, column }">
+                    <template v-if="column.key === 'line'">{{ row.line }}</template>
+                    <template v-else-if="column.key === 'share'">{{ share(row.share) }}</template>
+                    <template v-else-if="row.outside">
+                        {{ t('fn.outside') }}
+                        <i18n-t v-if="row.possible" keypath="fn.possibly" scope="global" tag="span">
+                            <template #name><FullName :text="row.possible.name" /></template>
+                            <template #line>{{ row.possible.line }}</template>
+                        </i18n-t>
+                    </template>
+                </template>
+            </DataTable>
+        </section>
         <div class="detail__lists">
             <section v-for="list in lists" :key="list.key" class="panel" :class="`detail__${list.key}`">
                 <div class="detail__head">
@@ -226,6 +251,14 @@ function inOrder(list: 'callers' | 'callees'): void {
     margin: var(--space-4) 0 0;
     font-size: var(--text-large);
     font-weight: 600;
+}
+
+.detail__own :deep(.table__cell--inlined) {
+    overflow-wrap: anywhere;
+}
+
+.detail__own :deep(.name__part) {
+    white-space: normal;
 }
 
 .detail__lists {

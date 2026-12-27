@@ -16,6 +16,7 @@ import {
     type Call,
     type Estimate,
     type Figures,
+    type OwnLines,
 } from '@turbofire/profile';
 import type {
     CallerDifference,
@@ -65,6 +66,13 @@ function linkOf(call: Call | SampleCall, other: number | null): Link {
         : { other, calls: null, time: call.inclusive.estimatedTime, memory: call.inclusive.estimatedMemory };
 }
 
+function shownOwn({ samples, lines }: OwnLines): OwnLines {
+    return {
+        samples,
+        lines: lines.map(({ possible, ...line }) => ({ ...line, possible: possible === null ? null : { name: visible(possible.name), line: possible.line } })),
+    };
+}
+
 function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { functions: Fn[]; mains: (Link | undefined)[]; times: Float64Array; memory: Float64Array } {
     const mains: (Link | undefined)[] = [];
     const functions = analysis.functions.map((row, id): Fn => {
@@ -84,6 +92,7 @@ function functionsOf(analysis: Analysis | SampleAnalysis, sampled: boolean): { f
             peak: sampled || !('peak' in self) ? null : self.peak,
             memory: 'peak' in self ? self.peak : self.estimatedMemory,
             totalMemory: 'peak' in total ? total.peak : total.estimatedMemory,
+            own: 'own' in row && row.own !== null ? shownOwn(row.own) : null,
             callers: row.callers.map((call) => linkOf(call, call.caller)),
             callees: row.callees.map((call) => linkOf(call, call.callee)),
         };

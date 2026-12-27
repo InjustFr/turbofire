@@ -10,7 +10,7 @@ import { order, page } from '../src/domain/table.ts';
 
 function fn(name: string, figures: Partial<Fn> = {}): Fn {
     const base = { name, file: null, line: 0, calls: 1, timePerCall: 1, selfTime: 0, totalTime: 0 };
-    return { ...base, selfMemory: 0, peak: 0, memory: 0, totalMemory: 0, callers: [], callees: [], ...figures };
+    return { ...base, selfMemory: 0, peak: 0, memory: 0, totalMemory: 0, own: null, callers: [], callees: [], ...figures };
 }
 
 const by = (other: number | null, calls: number | null = 1, time = 1, memory = 0): Link => ({ other, calls, time, memory });
@@ -39,6 +39,17 @@ describe('the sentence', () => {
         expect(say({ selfTime: 50, calls: 10 }, 100, by(0, 8))).toMatchObject({ caller: { name: 'caller' }, callerCalls: 8 });
         expect(say({ selfTime: 50 }, 100, by(null))).toMatchObject({ caller: null });
         expect(say({ selfTime: 50 }, 100)).toMatchObject({ caller: undefined });
+    });
+
+    const line = (at: number, samples: number, outside: boolean, name?: string) => ({ line: at, samples, outside, possible: name === undefined ? null : { name, line: at } });
+
+    it.each([
+        [[line(3, 4, true, 'primes'), line(9, 2, true, 'other'), line(7, 4, false)], { possible: 'primes' }],
+        [[line(530, 6, true)], { possible: null }],
+        [[line(3, 5, true, 'primes'), line(7, 4, false)], null],
+        [[line(7, 6, false)], null],
+    ])('says most of the self time is inlined code only above half: %j', (lines, inlined) => {
+        expect(say({ selfTime: 50, own: { samples: 10, lines } }, 100).inlined).toEqual(inlined);
     });
 
     it('says when more time is outside any function, and copes with nothing and with no time', () => {

@@ -1,4 +1,6 @@
-import type { Estimate, Figures, Profile, ProfileFunction, SampleProfile, TraceProfile } from './read.ts';
+import type { Estimate, Figures, OwnLine, OwnLines, Profile, ProfileFunction, SampleProfile, TraceProfile } from './read.ts';
+
+const LINES_KEPT = 5;
 
 export interface Call {
     caller: number | null;
@@ -33,6 +35,7 @@ export interface SampleFunctionRow extends ProfileFunction {
     inclusive: Estimate;
     callers: SampleCall[];
     callees: SampleCall[];
+    own: OwnLines | null;
 }
 
 export interface SampleAnalysis {
@@ -233,16 +236,30 @@ function analyzeTrace({ functions, nodes }: TraceProfile): Analysis {
     return { nodes: inclusive, functions: rows };
 }
 
-function analyzeSample({ functions, nodes, memoryInterval }: SampleProfile): SampleAnalysis {
+function mergeLines(before: OwnLines | null, { samples, lines }: OwnLines): OwnLines {
+    const byLine = new Map<number, OwnLine>();
+    for (const line of [...(before?.lines ?? []), ...lines]) {
+        const same = byLine.get(line.line);
+        byLine.set(line.line, same ? { ...same, samples: same.samples + line.samples } : line);
+    }
+    const sorted = [...byLine.values()].sort((a, b) => b.samples - a.samples || a.line - b.line);
+    return { samples: (before?.samples ?? 0) + samples, lines: sorted.slice(0, LINES_KEPT) };
+}
+
+function analyzeSample({ functions, nodes, memoryInterval, lines }: SampleProfile): SampleAnalysis {
     const sums = estimated(memoryInterval !== null);
     const { rows, rowOfNode, rowOf } = mergeFunctions(functions, nodes, ({ name, file, line }): SampleFunctionRow => {
         const figures = { self: sums.zero(), inclusive: sums.zero(), callers: [], callees: [] };
-        return { name, file, line, calls: 0, ...figures };
+        return { name, file, line, calls: 0, own: null, ...figures };
     });
     functions.forEach(({ calls }, entry) => {
         const row = at(rows, rowOf(entry));
         row.calls = row.calls === null || calls === null ? null : row.calls + calls;
     });
+    for (const entry of lines) {
+        const row = at(rows, rowOf(entry.function));
+        row.own = mergeLines(row.own, entry);
+    }
     const inclusive = walk<Estimate, SampleCall>(
         nodes,
         rows,

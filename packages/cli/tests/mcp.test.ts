@@ -177,7 +177,7 @@ describe('mcp', () => {
         expect(fib).toContain('1 of 1 callers.');
         expect(fib).toContain('| `main` | `/app/run.php:1` | 2 | 5.4 µs |');
         expect(fib).toContain('| `str_repeat` | built in | 3 | 400 ns |');
-        expect(fib).toContain('does not hold the line of a call');
+        expect(fib).toContain('does not say which line a call is on');
 
         const main = await detail('main', { limit: 2 });
         expect(main).toContain('| (outside any function) | none | 1 | 7.63 µs |');
@@ -288,6 +288,21 @@ describe('mcp', () => {
         const broken = await client.call('hottest_functions', { id: real });
         expect(broken.text).toContain(`Cannot read profile \`${real}\`: runtime: expected a string.`);
         expect((await client.call('hottest_functions', { id: hashed })).failed).toBe(false);
+        await client.close();
+    });
+
+    it('describes the lines of the self time of a function, and those in inlined code', async () => {
+        const folder = fresh();
+        const functions: SampleEntry[] = [['handler', '/app/server.js', 5, null]];
+        const lines = [[0, 4, [[3, 3, true, ['primes', 3]], [7, 1, false, null]]]];
+        const id = idOf(writeSample(folder, functions, [[-1, 0, 5, 1]], { lines }));
+        const client = await served(folder);
+        const { text } = await client.call('function_detail', { id, name: 'handler' });
+        expect(text).toContain('| 3 | ~75% | outside the function: this time is in code V8 inlined into it, possibly `primes` (declared on line 3) |');
+        expect(text).toContain('| 7 | ~25% |  |');
+        const ranked = (await client.call('hottest_functions', { id })).text;
+        expect(ranked).toContain('possibly `primes`');
+        expect(ranked).toContain('Lines of the self time of `handler` (row 1 of the table above)');
         await client.close();
     });
 
