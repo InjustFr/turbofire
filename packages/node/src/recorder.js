@@ -123,7 +123,7 @@ export function createRecorder({ outputDir, counts, label }) {
                     listFunctions(listed, coverage);
                 }
                 list(current, listed);
-                const readers = ending && !counts ? diskReaders() : debuggerReaders(current);
+                const readers = covered || (ending && !counts) ? diskReaders() : debuggerReaders(current);
                 const created = Date.now();
                 const profile = buildProfile({ cpu, heap, coverage, listed, ...readers });
                 const header = {
@@ -139,7 +139,6 @@ export function createRecorder({ outputDir, counts, label }) {
                 };
                 return writeProfile(outputDir, created, `${JSON.stringify({ ...header, ...profile })}\n`);
             } finally {
-                if (covered) attempt(current, 'Debugger.disable');
                 release(current);
             }
         },

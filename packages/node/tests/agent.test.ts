@@ -745,10 +745,10 @@ describe('recording a server', () => {
 
     it('leaves the call counts of the program own coverage alone', async () => {
         const coverage = mkdtempSync(join(ROOT, 'coverage-'));
-        const { child, ask, call, get } = await server({ NODE_V8_COVERAGE: coverage });
+        const { child, ask, call, get, out } = await server({ NODE_V8_COVERAGE: coverage });
         await call();
         await ask('/start');
-        await call();
+        await call(100);
         await ask('/stop');
         await call();
         const exited = once(child, 'exit');
@@ -756,6 +756,7 @@ describe('recording a server', () => {
         await exited;
 
         expect(calls(coverage, 'server.cjs', 'hit')).toBe(3000);
+        expect(only(out).lines).toEqual(expect.arrayContaining([expect.anything()]));
     }, TIMEOUT);
 
     it('answers 500 when it cannot write, and records again', async () => {
