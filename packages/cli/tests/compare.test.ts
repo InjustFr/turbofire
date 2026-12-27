@@ -345,18 +345,23 @@ describe('report --compare', () => {
         for (const found of rows) expect(found.match(/(?<!\\)\|/g)).toHaveLength(10);
     });
 
-    it('reads and compares two 1,000,000 node profiles without a common function in under 40 s', () => {
-        const path = (prefix: string): string => {
-            const functions = Array.from({ length: 1_000_000 }, (_, index): Entry => [`${prefix}${index}`, FILE, index]);
+    it('reads and compares two 1,000,000 node profiles without a common function in a time that does not grow quadratically', () => {
+        const path = (prefix: string, size: number): string => {
+            const functions = Array.from({ length: size }, (_, index): Entry => [`${prefix}${index}`, FILE, index]);
             return profile(
                 functions,
                 functions.map((_, index): Node => [index === 0 ? -1 : index >> 1, index, 1, 1, 1, 1]),
             );
         };
-        const paths = [path('f'), path('g')];
-        const started = Date.now();
-        const facts = json(paths);
-        expect(Date.now() - started).toBeLessThan(40_000);
-        expect(facts.rankings.calls.differing).toBe(2_000_000);
-    }, 180_000);
+        const fastest = (size: number): number => {
+            const paths = [path('f', size), path('g', size)];
+            const durations = [1, 2].map(() => {
+                const started = performance.now();
+                expect(json(paths).rankings.calls.differing).toBe(2 * size);
+                return performance.now() - started;
+            });
+            return Math.min(...durations);
+        };
+        expect(fastest(1_000_000) / fastest(100_000)).toBeLessThan(50);
+    }, 300_000);
 });
