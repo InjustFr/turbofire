@@ -12,6 +12,10 @@ Script streams and arguments left alone, exit code and signals, profile path on 
 
 `npx turbofire run bench/workloads/orders.php`: stderr names one profile and the `report` command that reads it. `make test-run` covers exit codes, SIGTERM, forks and refusals. Ctrl-C needs a real terminal: run a script that sleeps, press it, then check `ps` for a PHP process left behind.
 
+## Default folder
+
+Without `turbofire.output_dir` in php.ini, a `/tmp/turbofire` that belongs to another user or that others can write to makes `run` exit 1 before the script starts. `make owner` proves it.
+
 ## Gotchas
 
 - Each run writes in a `.run-*` folder inside `turbofire.output_dir`, then moves the profiles up.

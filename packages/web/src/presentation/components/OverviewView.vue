@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watchEffect } from 'vue';
+import { computed, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { useAddress } from '../../application/useAddress.ts';
@@ -32,6 +32,11 @@ watchEffect(() => {
 });
 
 const nothing = useNothing(() => data.value?.summary);
+const title = computed(() => {
+    const all = (data.value?.table.total ?? 0) <= (data.value?.table.rows.length ?? 0);
+    const text = t(all ? 'table.listed' : 'table.telling');
+    return address.sort.value === 'call' ? t('table.inCallOrder', { title: text }) : text;
+});
 </script>
 
 <template>
@@ -43,19 +48,20 @@ const nothing = useNothing(() => data.value?.summary);
         <WarningNotes :summary="data.summary" :inflated="data.inflated" />
         <FigureCards :summary="data.summary" :slowest="data.sentence.target" />
         <template v-if="!nothing">
-            <NoteLine v-if="data.summary.sampled">{{ t('order.sampled') }}</NoteLine>
             <FlameGraph
                 v-if="data.flame"
                 :flame="data.flame"
                 :total="data.summary.time"
                 :sampled="data.summary.sampled"
             />
-            <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="data.sentence.target?.id ?? null" />
-            <p>
-                <RouterLink :to="address.to('/functions', { profile: address.profile.value })">
-                    {{ t('table.all', { count: count(data.table.total) }, data.table.total) }}
-                </RouterLink>
-            </p>
+            <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="data.sentence.target?.id ?? null" :title="title">
+                <p>
+                    <RouterLink :to="address.to('/functions', { profile: address.profile.value })">
+                        {{ t('table.all', { count: count(data.table.total) }, data.table.total) }}
+                    </RouterLink>
+                </p>
+            </FunctionTable>
+            <NoteLine v-if="data.summary.sampled">{{ t('order.sampled') }}</NoteLine>
         </template>
     </div>
 </template>

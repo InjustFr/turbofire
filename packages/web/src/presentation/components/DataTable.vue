@@ -29,6 +29,7 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
                         class="table__head"
                         :class="{ 'table__head--number': column.numeric }"
                         :data-column="column.key"
+                        :title="column.hint"
                         :aria-sort="sort === column.key ? (direction === 'asc' ? 'ascending' : 'descending') : undefined"
                     >
                         <button
@@ -44,6 +45,7 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
                             <ArrowUpDown v-else class="table__icon" aria-hidden="true" />
                         </button>
                         <template v-else>{{ column.label }}</template>
+                        <span v-if="column.hint" class="visually-hidden">{{ column.hint }}</span>
                     </th>
                 </tr>
             </thead>
@@ -68,6 +70,7 @@ defineSlots<{ cell: (props: { row: Row; column: Column }) => unknown }>();
 
 <style scoped>
 .table {
+    position: relative;
     overflow-x: auto;
     max-width: 100%;
 }

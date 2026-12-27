@@ -5,3 +5,5 @@ Start `TURBOFIRE_TOKEN=change-me TURBOFIRE_PORT=0 TURBOFIRE_OUTPUT_DIR=var/evide
 `curl -X POST -H 'X-Turbofire: change-me' <address>/start`, send requests to the server, then `/stop`: it answers with the path of a profile covering only that span. A wrong token gives 403, `/stop` without a recording 409. Stop the server you started by its process id.
 
 `npx vitest run --dir packages/node -t "recording a server"` drives the same journey.
+
+Without `TURBOFIRE_OUTPUT_DIR`, a `/tmp/turbofire` that belongs to another user or that others can write to is refused: a warning on stderr, no profile and `/stop` answers 500. `make owner` proves it.

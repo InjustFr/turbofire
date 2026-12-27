@@ -14,6 +14,7 @@ JOBS = {
     **{"PHP " + php: ("docker", "make test-image PHP_IMAGE=php:" + php, EXTENSION + ["verification/docker/extension.sh"]) for php in PHPS},
     **{"Image " + image: ("docker", "make image BASE_IMAGE=" + image, EXTENSION + ["README.md", "verification/image.sh"] + (["verification/fastcgi.py"] if image.endswith("-fpm") else [])) for image in IMAGES},
     "FrankenPHP workers": ("docker", "make worker", EXTENSION + ["verification/docker/*"]),
+    "Folder owner": ("docker", "make owner", EXTENSION + ["packages/node/src/*", "packages/cli/src/*", "packages/profile/src/*", "verification/docker/owner.sh"]),
     "Accuracy": ("php", "make accuracy && php bench/overhead.php 3", EXTENSION + ["verification/accuracy.php", "bench/*"]),
     "TypeScript": ("node22", "make ts", TYPESCRIPT),
     "TypeScript on Node 24": ("node24", "make ts", TYPESCRIPT),
@@ -45,14 +46,14 @@ def self_test():
     assert plan(["bench/overhead.php"])["test"] == ["Accuracy"]
     assert plan(["demo/README.md"])["test"] == ["Demo"]
     assert plan(["Dockerfile", ".dockerignore"])["test"] == ["Demo"]
-    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command", "Interface journey", "Demo"]
-    assert plan(["packages/cli/src/run.ts"])["test"] == ["TypeScript", "TypeScript on Node 24", "Run command", "Interface journey", "Demo"]
+    assert plan(["packages/profile/src/read.ts", "package-lock.json"])["test"] == ["Folder owner", "TypeScript", "TypeScript on Node 24", "Run command", "Interface journey", "Demo"]
+    assert plan(["packages/cli/src/run.ts"])["test"] == ["Folder owner", "TypeScript", "TypeScript on Node 24", "Run command", "Interface journey", "Demo"]
     assert "Run command" in plan(["extension/turbofire.c"])["test"]
     assert plan(["packages/web/src/App.vue"])["test"] == ["TypeScript", "TypeScript on Node 24", "Interface journey", "Demo"]
     for path in ["extension/turbofire.c", "bench/overhead.php", "docs/guides/frontend.md"]:
         assert not any(name.startswith("TypeScript") for name in plan([path])["test"])
     agent = plan(["packages/node/src/agent.js"])["jobs"].values()
-    assert sorted((job["stack"], job["run"]) for job in agent) == [("docker", "make demo"), ("node22", "make ts"), ("node24", "make ts")]
+    assert sorted((job["stack"], job["run"]) for job in agent) == [("docker", "make demo"), ("docker", "make owner"), ("node22", "make ts"), ("node24", "make ts")]
     assert plan(["verification/step.c"])["test"] == []
     assert plan(["a-new-file.ts"])["test"] == list(JOBS)
     assert plan([])["test"] == list(JOBS)

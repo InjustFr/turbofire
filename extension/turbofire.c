@@ -28,6 +28,7 @@
 #define TF_REALLOC(pointer, size) perealloc(pointer, size, 1)
 #include "engine.h"
 
+#define TF_DEFAULT_FOLDER "/tmp/turbofire"
 #define TF_SAMPLE_INTERVAL 1000000
 #define TF_SAMPLE_DEPTH 1024
 
@@ -74,7 +75,7 @@ ZEND_TSRMLS_CACHE_DEFINE()
 #endif
 
 PHP_INI_BEGIN()
-	STD_PHP_INI_ENTRY("turbofire.output_dir", "/tmp/turbofire", PHP_INI_SYSTEM, OnUpdateString, output_dir, zend_turbofire_globals, turbofire_globals)
+	STD_PHP_INI_ENTRY("turbofire.output_dir", "", PHP_INI_SYSTEM, OnUpdateString, output_dir, zend_turbofire_globals, turbofire_globals)
 	STD_PHP_INI_ENTRY("turbofire.token", "", PHP_INI_SYSTEM, OnUpdateString, token, zend_turbofire_globals, turbofire_globals)
 	STD_PHP_INI_ENTRY("turbofire.max_nodes", "1000000", PHP_INI_SYSTEM, OnUpdateLong, max_nodes, zend_turbofire_globals, turbofire_globals)
 PHP_INI_END()
@@ -478,8 +479,23 @@ static void tf_json_label(smart_str *out)
 	tf_json_string(out, script, strlen(script));
 }
 
+static const char *tf_refusal(const char *folder)
+{
+	struct stat found;
+	uid_t user = geteuid();
+	if (lstat(folder, &found) == -1 || (found.st_uid == user && stat(folder, &found) == -1)) {
+		return "cannot be checked";
+	}
+	if (found.st_uid != user) {
+		return "belongs to another user";
+	}
+	return found.st_mode & (S_IWGRP | S_IWOTH) ? "is writable by others" : NULL;
+}
+
 static void tf_write(const smart_str *out, uint64_t created)
 {
+	bool set = *TF(output_dir) != '\0';
+	const char *folder = set ? TF(output_dir) : TF_DEFAULT_FOLDER;
 	unsigned char random[8];
 	char temporary[MAXPATHLEN], final[MAXPATHLEN], id[17];
 	if (php_random_bytes_silent(random, sizeof random) == FAILURE) {
@@ -488,12 +504,19 @@ static void tf_write(const smart_str *out, uint64_t created)
 	for (size_t i = 0; i < sizeof random; i++) {
 		snprintf(id + i * 2, 3, "%02x", random[i]);
 	}
-	if (mkdir(TF(output_dir), 0700) == -1 && errno != EEXIST) {
+	if (mkdir(folder, 0700) == -1 && errno != EEXIST) {
 		php_log_err("turbofire: cannot create turbofire.output_dir");
 		return;
 	}
-	snprintf(temporary, sizeof temporary, "%s/.%" PRIu64 "-%s.tmp", TF(output_dir), created, id);
-	snprintf(final, sizeof final, "%s/%" PRIu64 "-%s.json", TF(output_dir), created, id);
+	const char *refused = set ? NULL : tf_refusal(folder);
+	if (refused) {
+		char warning[256];
+		snprintf(warning, sizeof warning, "turbofire: no profile written, %s %s; choose a folder with turbofire.output_dir", folder, refused);
+		php_log_err(warning);
+		return;
+	}
+	snprintf(temporary, sizeof temporary, "%s/.%" PRIu64 "-%s.tmp", folder, created, id);
+	snprintf(final, sizeof final, "%s/%" PRIu64 "-%s.json", folder, created, id);
 	int fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
 	if (fd == -1) {
 		php_log_err("turbofire: cannot write to turbofire.output_dir");

@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 TOOLS = [["php", "-v"], ["node", "-v"], ["cbmc", "--version"], ["uname", "-mr"]]
-IMAGES = {"worker": "WORKER_IMAGE", "image": "BASE_IMAGE", "image-fpm": "FPM_IMAGE"}
+IMAGES = {"worker": "WORKER_IMAGE", "owner": "PHP_IMAGE", "image": "BASE_IMAGE", "image-fpm": "FPM_IMAGE"}
 
 
 def output(command, **options):

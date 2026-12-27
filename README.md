@@ -148,6 +148,12 @@ curl -H 'X-Turbofire: change-me' https://localhost/slow-page
 
 Profiles hold function names, file paths and the request path. They never hold arguments, query strings or headers.
 
+#### The default folder
+
+On a shared machine, someone else can create `/tmp/turbofire` before you, then read its listing, delete your profiles or replace them. So when no folder is chosen, PHP, the Node agent and `turbofire run` write there only if it belongs to the user who records and neither its group nor others can write to it (a symbolic link there must belong to that user too). Otherwise, or if the folder cannot be checked, nothing is written and a warning says why.
+
+A folder chosen with `turbofire.output_dir` (PHP) or `TURBOFIRE_OUTPUT_DIR` (Node) is used as it is, `/tmp/turbofire` included. On the warning, choose a folder with that setting, or make the folder yours and `chmod go-w` it.
+
 #### Sampling
 
 Tracing times every call, so a function called a million times is charged for the cost of watching it. Sampling reads the PHP stack about every millisecond instead. Choose it when the recording starts:
@@ -304,7 +310,7 @@ RUN docker-php-ext-install turbofire
 
 FROM ${PHP} AS dev
 COPY --from=turbofire-build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
-RUN printf 'extension=turbofire\nturbofire.token=${TURBOFIRE_TOKEN}\n' > "$PHP_INI_DIR/conf.d/turbofire.ini"
+RUN printf 'extension=turbofire\nturbofire.token=${TURBOFIRE_TOKEN}\nturbofire.output_dir=/tmp/turbofire\n' > "$PHP_INI_DIR/conf.d/turbofire.ini"
 ```
 
 If your Dockerfile already has a stage that sets PHP up, drop the `ARG` line and write the name of that stage instead of `${PHP}` in both places. The build needs root, so that stage must not end with another `USER`. The first two stages are thrown away: the lines add only the extension and its ini file to `dev`.
@@ -373,6 +379,8 @@ The profile is a JSON file in `profiles/`, in your project. Add `profiles/` to `
 In Compose, the same options are the keys `user` (the two numbers printed by `id -u` and `id -g`, as `"1000:1000"`), `environment` and `volumes`. With `php-fpm`, publish no port: the web server reaches the service by its name, as in `app:9000`.
 
 The container runs as your user because a profile can only be read by the user who wrote it, so that user must be you. With rootless Docker, leave `--user` out: root in the container is already your user. This does not work with `php-fpm`, which does not run its workers as root.
+
+If the log says `turbofire: no profile written, /tmp/turbofire belongs to another user` (or `is writable by others`), PHP was not told which folder to use. You have older lines, or your own mount at `/tmp/turbofire`: add `turbofire.output_dir=/tmp/turbofire` to the ini file (for the Node agent, set `TURBOFIRE_OUTPUT_DIR=/tmp/turbofire`), or make the folder yours and `chmod go-w` it (see [the default folder](#the-default-folder)).
 
 If no profile appears and the container log says `turbofire: cannot write to turbofire.output_dir`, the container cannot write in the mounted folder, usually because the folder did not exist and Docker created it as root. Remove it (`sudo rm -r profiles`), create it again with `mkdir profiles` and restart the container.
 

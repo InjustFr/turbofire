@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
+import { shortName } from '../../domain/format.ts';
 import type { Named, Summary } from '../../domain/model.ts';
 import { useFormat } from '../useFormat.ts';
 import FullName from './FullName.vue';
@@ -35,7 +36,7 @@ const figures = computed(() => {
                 <FullName
                     v-if="slowest"
                     :text="slowest.name"
-                    :most="32"
+                    :shown="shortName(slowest.name)"
                     :to="address.to('/functions', { profile: address.profile.value, fn: slowest.id })"
                 />
             </dd>
@@ -72,6 +73,11 @@ const figures = computed(() => {
 .cards__value--name {
     font-size: var(--text-medium);
     line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.cards__value--name :deep(.name__part) {
+    white-space: normal;
 }
 
 .cards__note {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import type { Named } from '../../domain/model.ts';
@@ -17,16 +17,25 @@ watch(
     () => (unfolded.value = false),
 );
 const parts = computed(() => (unfolded.value ? { head: props.stack, folded: [], tail: [] } : fold(props.stack)));
+const list = ref<HTMLElement>();
+
+async function unfold(): Promise<void> {
+    const first = parts.value.head.length;
+    unfolded.value = true;
+    await nextTick();
+    list.value?.children[first]?.querySelector<HTMLElement>('a')?.focus();
+}
+
 const link = (id: number) => address.to('/functions', { profile: address.profile.value, fn: id });
 </script>
 
 <template>
-    <ol class="stack">
+    <ol ref="list" class="stack">
         <li v-for="entry in parts.head" :key="entry.id" class="stack__entry" :aria-current="entry.id === current ? 'true' : undefined">
             <FullName :text="entry.name" :to="link(entry.id)" />
         </li>
         <li v-if="parts.folded.length > 0" class="stack__entry">
-            <button type="button" class="button" @click="unfolded = true">
+            <button type="button" class="button" @click="unfold">
                 {{ t('fn.folded', { count: count(parts.folded.length) }) }}
             </button>
         </li>

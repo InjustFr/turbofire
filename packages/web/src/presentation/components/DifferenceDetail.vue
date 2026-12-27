@@ -36,6 +36,10 @@ const columns = computed<Column[]>(() => [
     <LoadState v-if="!data" :loading="loading" :failure="failure" @retry="retry" />
     <article v-else class="difference">
         <h2><FullName :text="data.fn.name" /></h2>
+        <p v-if="data.fn.twin" class="difference__file">
+            <FullName v-if="data.fn.file !== null" :text="data.fn.file" />
+            <template v-else>{{ t('table.builtIn') }}</template>
+        </p>
         <p>{{ t('compare.lines', { before: data.fn.lineBefore ?? '-', after: data.fn.lineAfter ?? '-' }) }}</p>
         <dl class="difference__figures">
             <div>
@@ -63,6 +67,10 @@ const columns = computed<Column[]>(() => [
                     <FullName v-if="row.name !== null" :text="row.name" />
                     <template v-else>{{ t('compare.outside') }}</template>
                     <template v-if="row.status !== 'both'"> ({{ t(row.status === 'new' ? 'compare.newCaller' : 'compare.goneCaller') }})</template>
+                    <small v-if="row.twin" class="difference__file">
+                        <FullName v-if="row.file !== null" :text="row.file" />
+                        <template v-else>{{ t('table.builtIn') }}</template>
+                    </small>
                 </template>
                 <FigureChange v-else-if="column.key === 'calls'" :figure="row.calls" :format="count" />
                 <FigureChange v-else :figure="row.totalTime" :format="duration" />
@@ -73,6 +81,12 @@ const columns = computed<Column[]>(() => [
 </template>
 
 <style scoped>
+.difference__file {
+    display: block;
+    overflow-x: auto;
+    color: var(--muted);
+}
+
 .difference__figures {
     display: flex;
     flex-wrap: wrap;

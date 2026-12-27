@@ -20,7 +20,7 @@ import PagerBar from './PagerBar.vue';
 import WarningNotes from './WarningNotes.vue';
 
 const { t } = useI18n();
-const { count, duration, size } = useFormat();
+const { count, duration, size, share } = useFormat();
 const address = useAddress();
 const { data, failure, loading, retry } = useWorker('detail', () => ({
     profile: address.profile.value,
@@ -58,7 +58,12 @@ const columns = computed<Column[]>(() => [
     { key: 'name', label: t('table.name'), sortable: true },
     { key: 'calls', label: t('fn.count'), numeric: true, sortable: true },
     { key: 'time', label: estimated(t('fn.time')), numeric: true, sortable: true },
+    { key: 'share', label: estimated(t('fn.share')), hint: t('fn.shareOf'), numeric: true },
 ]);
+const part = (time: number): string => {
+    const total = (data.value as Detail).fn.totalTime;
+    return total > 0 ? share(time / total) : '';
+};
 const inCallOrder = computed(() => lists.value.some((list) => list.order.sort === 'call'));
 
 function sort(list: 'callers' | 'callees', key: string): void {
@@ -88,6 +93,10 @@ function inOrder(list: 'callers' | 'callees'): void {
             </template>
             <template v-else>{{ t('fn.builtIn') }}</template>
             <CopyButton :text="data.fn.name" :label="t('fn.copyName')" />
+        </p>
+        <p class="detail__links">
+            <RouterLink :to="address.to('/calls', { profile: address.profile.value, fn: data.fn.id })">{{ t('fn.graph') }}</RouterLink>
+            <RouterLink v-if="data.block !== null" :to="address.to('/flame', { profile: address.profile.value, zoom: data.block })">{{ t('fn.flame') }}</RouterLink>
         </p>
         <WarningNotes :summary="data.summary" :inflated="data.inflated ? [data.fn.name] : []" />
         <dl class="detail__figures">
@@ -123,7 +132,8 @@ function inOrder(list: 'callers' | 'callees'): void {
                                 />
                             </template>
                             <template v-else-if="column.key === 'calls'">{{ count(row.calls) }}</template>
-                            <template v-else>{{ duration(row.time) }}</template>
+                            <template v-else-if="column.key === 'time'">{{ duration(row.time) }}</template>
+                            <template v-else>{{ part(row.time) }}</template>
                         </template>
                     </DataTable>
                     <PagerBar :page="list.found.page" :pages="list.found.pages" @go="(page) => address.change({ [list.key]: page })" />
@@ -162,6 +172,12 @@ function inOrder(list: 'callers' | 'callees'): void {
     gap: var(--space-12);
     align-items: center;
     margin-block: var(--space-8);
+}
+
+.detail__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-16);
 }
 
 .detail__location {

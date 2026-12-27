@@ -25,6 +25,7 @@ Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRAC
 | Do the interface image and the compose demo work? | `make demo`, then [demo](features/demo.md) |
 | What does a trace of this script give? | `.claude/skills/verify-turbofire/drive.sh <script.php> [name]` |
 | Are counts, memory and time right? | `make accuracy` |
+| Is a default folder someone else controls refused? | `make owner` |
 | Do web requests, tokens and workers behave? | `make worker` (`WORKER_IMAGE=<local FrankenPHP image>` to avoid a download) |
 | Do the README's Docker lines work? | `make image` (`BASE_IMAGE=dunglas/frankenphp:1-php8.5` for another base) |
 | Do they work on PHP-FPM, through FastCGI? | `make image-fpm` (`FPM_IMAGE=php:8.5-fpm-alpine` for another base) |

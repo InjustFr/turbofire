@@ -4,11 +4,12 @@ import { computed } from 'vue';
 import { RouterLink, type RouteLocationRaw } from 'vue-router';
 import { keepEnd, segments } from '../../domain/format.ts';
 
-const props = withDefaults(defineProps<{ text: string; to?: RouteLocationRaw | undefined; most?: number | undefined }>(), {
+const props = withDefaults(defineProps<{ text: string; to?: RouteLocationRaw | undefined; most?: number | undefined; shown?: string | undefined }>(), {
     to: undefined,
     most: undefined,
+    shown: undefined,
 });
-const short = computed(() => (props.most === undefined ? props.text : keepEnd(props.text, props.most)));
+const short = computed(() => props.shown ?? (props.most === undefined ? props.text : keepEnd(props.text, props.most)));
 const parts = computed(() => segments(short.value));
 </script>
 

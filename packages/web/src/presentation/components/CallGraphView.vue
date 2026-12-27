@@ -38,11 +38,19 @@ watch(
 );
 const order = computed(() => address.linkOrder<CallSortKey>('calls', SORTS));
 
+let visited: { profile: string; fn: number | null } = { profile: '', fn: null };
+function lastChosen(): number | null {
+    const profile = address.profile.value;
+    if (fn.value !== null) visited = { profile, fn: fn.value };
+    return visited.profile === profile ? visited.fn : null;
+}
+
 const { data, failure, loading, retry } = useWorker('calls', () => ({
     profile: address.profile.value,
     measure: measure.value,
     fn: fn.value,
     opened: [...(fn.value === null ? opened.value : beside.value)],
+    last: lastChosen(),
     ...order.value,
 }));
 watchEffect(() => {
@@ -113,12 +121,12 @@ function choose(id: number): void {
                 :drawing="data.drawing"
                 :chosen="data.chosen?.id ?? null"
                 :measure="data.measure"
+                :total="data.total"
                 :sampled="data.summary.sampled"
                 :full="data.drawing.full"
                 @choose="choose"
                 @open="open"
             />
-            <NoteLine v-if="data.drawing.leftOut > 0">{{ t('graph.leftOut', { count: count(data.drawing.leftOut) }, data.drawing.leftOut) }}</NoteLine>
             <div role="status">
                 <NoteLine v-if="data.drawing.full" warning>{{ t('graph.full') }}</NoteLine>
             </div>

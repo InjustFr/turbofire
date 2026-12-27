@@ -11,7 +11,7 @@ import LoadState from '../components/LoadState.vue';
 import { useFormat } from '../useFormat.ts';
 
 const { t } = useI18n();
-const { date } = useFormat();
+const { date, duration } = useFormat();
 const address = useAddress();
 const { data, failure, loading, retry } = useProfiles();
 const before = computed(() => address.text('before'));
@@ -28,8 +28,10 @@ const choices = computed(() => {
     const others = [before.value, after.value, address.profile.value].filter((name) => name !== '' && !known.has(name));
     return [
         ...listed.map((entry) => {
-            const [label, when] = [entry.label ?? entry.file, date(entry.createdAt ?? 0)];
-            return { name: entry.name, text: `${keepEnd(label, 32)}, ${when}`, full: `${label}, ${when}` };
+            const label = entry.label ?? entry.file;
+            const time = entry.time === undefined ? '' : entry.estimated ? t('list.estimated', { value: duration(entry.time) }) : duration(entry.time);
+            const [text, full] = [keepEnd(label, 32), label].map((shown) => [date(entry.createdAt ?? 0), time, shown].filter(Boolean).join(', '));
+            return { name: entry.name, text, full };
         }),
         ...[...new Set(others)].map((name) => ({ name, text: visible(name), full: visible(name) })),
     ];
