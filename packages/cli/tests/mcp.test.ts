@@ -300,7 +300,9 @@ describe('mcp', () => {
         const { text } = await client.call('function_detail', { id, name: 'handler' });
         expect(text).toContain('| 3 | ~75% | outside the function: this time is in code V8 inlined into it, possibly `primes` (declared on line 3) |');
         expect(text).toContain('| 7 | ~25% |  |');
-        expect((await client.call('hottest_functions', { id })).text).toContain('possibly `primes`');
+        const ranked = (await client.call('hottest_functions', { id })).text;
+        expect(ranked).toContain('possibly `primes`');
+        expect(ranked).toContain('Lines of the self time of `handler` (row 1 of the table above)');
         await client.close();
     });
 

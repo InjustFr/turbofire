@@ -142,11 +142,18 @@ describe('report on a sampled profile', () => {
             { line: 530, estimatedSelfTimeShare: 0.1, outsideFunction: true, possibleFunction: null },
         ]);
         expect(primes).not.toHaveProperty('lines');
-        expect(stdout).toContain('Lines of the self time of `handler`, with their estimated share of it:');
+        expect(stdout).toContain('Lines of the self time of `handler` (row 1 of the table above), with their estimated share of it:');
         expect(stdout).toContain('| 3 | ~60% | outside the function: this time is in code V8 inlined into it, possibly `primes` (declared on line 3) |');
         expect(stdout).toContain('| 7 | ~30% |  |');
         expect(stdout).toContain('| 530 | ~10% | outside the function: this time is in code V8 inlined into it |');
         expect(stdout).not.toContain('Lines of the self time of `primes`');
+    });
+
+    it('mentions no inlining when every line is inside its function', () => {
+        const stdout = run([profile(INLINED[0], INLINED[1], { lines: [[0, 4, [[7, 3, false, null], [8, 1, false, null]]]] })]);
+
+        expect(stdout).toContain('| Line | Share |\n');
+        expect(stdout).not.toMatch(/inlined/i);
     });
 
     it('says nothing about lines for a profile without them', () => {

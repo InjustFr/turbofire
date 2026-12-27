@@ -61,7 +61,7 @@ const lines = computed(() => {
 const lineColumns = computed<Column[]>(() => [
     { key: 'line', label: t('fn.line'), numeric: true },
     { key: 'share', label: t('fn.lineShare'), numeric: true },
-    { key: 'inlined', label: t('fn.where') },
+    ...(lines.value.some((line) => line.outside) ? [{ key: 'inlined', label: t('fn.where') }] : []),
 ]);
 const lists = computed(() =>
     (['callers', 'callees'] as const).map((key) => ({

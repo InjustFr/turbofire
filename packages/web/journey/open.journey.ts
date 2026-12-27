@@ -134,8 +134,8 @@ test.beforeAll(async () => {
     writeFileSync(join(profiles, 'sampled.json'), sampled(['include /sampled.php', `${longClass}::run`, `${longClass}::format`], [[-1, 0, 1], [0, 1, 10], [1, 2, 900]]));
     writeFileSync(join(profiles, 'sampled-empty.json'), sampled([], []));
     const possible = [`${longClass}::computePrimesBelowTheGivenLimitForTheInvoice`, 3];
-    const inlined = JSON.parse(sampled(['include /sampled.php', `${longClass}::run`], [[-1, 0, 1], [0, 1, 900]])) as object;
-    writeFileSync(join(profiles, 'inlined.json'), JSON.stringify({ ...inlined, runtime: 'node', lines: [[1, 10, [[3, 6, true, possible], [7, 4, false, null]]]] }));
+    const inlined = JSON.parse(sampled(['include /sampled.php', `${longClass}::run`, `${longClass}::format`], [[-1, 0, 1], [0, 1, 900], [1, 2, 10]])) as object;
+    writeFileSync(join(profiles, 'inlined.json'), JSON.stringify({ ...inlined, runtime: 'node', lines: [[1, 10, [[3, 6, true, possible], [7, 4, false, null]]], [2, 4, [[7, 4, false, null]]]] }));
     server = spawn(bin, ['open', before]);
     address = await new Promise((done, failed) => {
         let output = '';
@@ -486,6 +486,9 @@ test('the lines of the self time name inlined code, on a narrow screen with the 
     await lines.focus();
     await expect(lines).toBeFocused();
     await fits();
+    await view(page, 'functions', 'inlined.json&fn=2');
+    await expect(lines.getByRole('row', { name: /^7 100%/ })).toBeVisible();
+    await expect(lines.getByRole('columnheader', { name: 'Inlined code' })).toHaveCount(0);
     await view(page, 'functions', 'inlined.json&fn=0');
     await expect(headline(page)).toContainText('sampled.php');
     await expect(lines).toHaveCount(0);

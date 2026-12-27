@@ -177,10 +177,11 @@ function displayName(name, file, line, topLevel) {
 export function listFunctions(listed, coverage) {
     for (const { scriptId, url, functions } of coverage) {
         if (url.startsWith('wasm:') || isAgent(url) || filePath(url) === null) continue;
-        const known = listed.get(scriptId) ?? new Map();
+        const known = listed.get(scriptId) ?? { ranges: new Map() };
         functions.forEach(({ functionName: name, ranges: [{ startOffset: start, endOffset: end }] }, index) => {
             const topLevel = index === 0 && name === '' && start === 0;
-            if (!topLevel && !name.startsWith('<')) known.set(`${start} ${end}`, { name, start, end });
+            if (topLevel) known.length = end;
+            else if (!name.startsWith('<')) known.ranges.set(`${start} ${end}`, { name, start, end });
         });
         listed.set(scriptId, known);
     }
@@ -194,24 +195,31 @@ function readText(text) {
 
 function readScript(scriptId, file, frames, { source, listed, lastLine }) {
     const text = source(scriptId, file);
-    const ranges = [...(listed.get(scriptId)?.values() ?? [])];
-    const { starts, length } = readText(text !== null && ranges.every(({ end }) => end <= text.length) ? text : null);
-    const known = starts === null ? [] : ranges;
-    const declared = known.map(({ name, start, end }) => ({ name, line: lineAt(starts, start), end: lineAt(starts, end - 1) }));
+    const script = listed.get(scriptId);
+    const ranges = [...(script?.ranges.values() ?? [])];
+    const read = readText(text);
+    const same =
+        text !== null &&
+        (script?.length ?? text.length) === text.length &&
+        ranges.every(({ end }) => end <= text.length) &&
+        frames.every(({ lineNumber }) => lineNumber < Number(read.length));
+    const { starts, length } = same ? read : readText(null);
+    const known = starts === null ? [] : ranges.map((range) => ({ ...range, line: lineAt(starts, range.start), last: lineAt(starts, range.end - 1) }));
+    const declared = [...known];
     const ends = new Map();
     for (const { functionName: name, lineNumber, columnNumber } of frames) {
         if (lineNumber < 0 || (lineNumber === 0 && columnNumber === 0 && name === '')) continue;
-        const line = lineNumber + 1;
-        const same = declared.find((entry) => entry.name === name && entry.line === line);
-        const end = lastLine(scriptId, lineNumber, columnNumber) ?? same?.end ?? null;
-        ends.set(`${lineNumber} ${columnNumber} ${name}`, end);
-        if (!same) declared.push({ name, line, end });
+        const range = starts === null ? undefined : innermost(known, starts[lineNumber] + columnNumber);
+        const matched = range?.name === name ? range : undefined;
+        const last = matched ? matched.last : lastLine(scriptId, lineNumber, columnNumber);
+        ends.set(`${lineNumber} ${columnNumber} ${name}`, last);
+        if (!matched) declared.push({ name, line: lineNumber + 1, last });
     }
     return { length, declared, ends };
 }
 
 function possibleAt(declared, file, line) {
-    const around = declared.filter((entry) => entry.line <= line && (entry.end === null || entry.end >= line));
+    const around = declared.filter((entry) => entry.line <= line && (entry.last === null || entry.last >= line));
     const nearest = around.reduce((most, entry) => Math.max(most, entry.line), 0);
     const found = around.filter((entry) => entry.line === nearest);
     return found.length === 1 ? [displayName(found[0].name, file, nearest, false), nearest] : null;

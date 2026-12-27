@@ -40,12 +40,13 @@ function inlined({ outsideFunction, possibleFunction: possible }: ShownLine): st
     return `outside the function: this time is in code V8 inlined into it${named}`;
 }
 
-function linesTable(name: string, lines: ShownLine[]): string[] {
+function linesTable(title: string, lines: ShownLine[]): string[] {
+    const anyOutside = lines.some((entry) => entry.outsideFunction);
     return [
-        `Lines of the self time of ${code(name)}, with their estimated share of it:`,
+        `Lines of the self time of ${title}, with their estimated share of it:`,
         table(
-            ['Line', 'Share', 'Inlined code'],
-            lines.map((entry) => [entry.line, share(entry.estimatedSelfTimeShare), inlined(entry)]),
+            ['Line', 'Share', ...(anyOutside ? ['Inlined code'] : [])],
+            lines.map((entry) => [entry.line, share(entry.estimatedSelfTimeShare), ...(anyOutside ? [inlined(entry)] : [])]),
         ),
     ];
 }
@@ -53,7 +54,7 @@ function linesTable(name: string, lines: ShownLine[]): string[] {
 export function linesMarkdown(functions: SampleFunctionRow[], index: number): string[] {
     const row = functions[index] as SampleFunctionRow;
     const lines = linesOf(row);
-    return lines.length === 0 ? [] : linesTable(shorten(row.name, 'ends'), lines);
+    return lines.length === 0 ? [] : linesTable(code(shorten(row.name, 'ends')), lines);
 }
 
 const isNodeOwn = ({ file }: SampleFunctionRow): boolean => file === null || file.startsWith('node:');
@@ -209,7 +210,9 @@ export function sampleMarkdown(facts: SampleFacts): string {
     for (const [name, lines] of Object.entries(facts.rankings) as [keyof typeof TITLES, SampleLine[] | null][]) {
         if (lines === null || lines.length === 0) continue;
         parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table(COLUMNS, lines.map(cells)));
-        for (const entry of lines) if (entry.lines !== undefined) parts.push(...linesTable(entry.name, entry.lines));
+        lines.forEach((entry, at) => {
+            if (entry.lines !== undefined) parts.push(...linesTable(`${code(entry.name)} (row ${at + 1} of the table above)`, entry.lines));
+        });
     }
     return `${parts.join('\n\n')}\n`;
 }

@@ -7,6 +7,7 @@ import { writeProfile } from './write.js';
 const TIME_INTERVAL_US = 1000;
 const MEMORY_INTERVAL = 32768;
 const LARGEST_SOURCE = 16 * 1024 * 1024;
+const MOST_BREAKPOINTS = 1000;
 
 function post(session, method, params) {
     const answers = [];
@@ -66,14 +67,14 @@ function onDisk(file) {
     }
 }
 
-function debuggerReaders(session) {
+export function debuggerReaders(session) {
     attempt(session, 'Debugger.enable');
     return {
         source: (scriptId) => attempt(session, 'Debugger.getScriptSource', { scriptId })?.scriptSource ?? null,
         lastLine: (scriptId, lineNumber, columnNumber) => {
             const start = { scriptId, lineNumber, columnNumber };
             const found = attempt(session, 'Debugger.getPossibleBreakpoints', { start, restrictToFunction: true });
-            const last = found?.locations.at(-1);
+            const last = found && found.locations.length < MOST_BREAKPOINTS ? found.locations.at(-1) : null;
             return last ? last.lineNumber + 1 : null;
         },
     };
