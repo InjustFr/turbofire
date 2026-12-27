@@ -8,8 +8,26 @@ import { comparison, detail, differenceDetail, differencePage, load, overview } 
 const ORDER = { page: 1, sort: 'call', dir: 'desc' } as const;
 
 describe('the figures of the page', () => {
-    it('are refused for a sampled PHP profile, rather than shown with a memory of 0', () => {
-        expect(() => load(PHP_SAMPLE_PROFILE)).toThrow('read it with turbofire report');
+    it('hold no memory, rather than 0, for a sampled PHP profile', () => {
+        const loaded = load(PHP_SAMPLE_PROFILE);
+        const { summary, table: rows } = overview(loaded, 'memory', 'desc', 0.005);
+        expect(summary).toMatchObject({ sampled: true, memory: null, peakMemory: null });
+        expect(rows.rows.map((row) => [row.id, row.memory])).toEqual(rows.rows.map((_, id) => [id, null]));
+        expect(detail(loaded, 0, ORDER, ORDER)?.fn).toMatchObject({ selfMemory: null, peak: null });
+        const wanted = { measure: 'memory', sort: 'value', dir: 'desc', page: 1 } as const;
+        const calls = callsPage(loaded, { ...wanted, fn: null, opened: [] });
+        expect(calls).toMatchObject({ measure: 'time', total: summary.time });
+        expect(calls?.drawing).not.toBeNull();
+        const flames = flamePage(loaded, { ...wanted, sort: 'call', zoom: null, find: '', group: null, least: 0.005 });
+        expect(flames).toMatchObject({ measure: 'time', total: summary.time });
+        expect(flames.flame).not.toBeNull();
+        expect(() => comparison(PHP_SAMPLE_PROFILE, PHP_SAMPLE_PROFILE)).toThrow('sampled profiles cannot be compared yet');
+    });
+
+    it('count the samples that did not fit', () => {
+        const dropped = JSON.stringify({ ...JSON.parse(PHP_SAMPLE_PROFILE), droppedSamples: 4 });
+        expect(load(dropped).summary.droppedSamples).toBe(4);
+        expect(load(NODE_PROFILE).summary.droppedSamples).toBe(0);
     });
 
     it('never name the collector as the slowest, state its share apart, and name the entry script by its file', () => {

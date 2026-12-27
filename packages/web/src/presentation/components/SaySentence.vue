@@ -69,9 +69,13 @@ const idle = computed(() => {
 <style scoped>
 .say {
     margin-block: var(--space-4) var(--space-16);
-    overflow-x: auto;
+    overflow-wrap: anywhere;
     color: var(--muted);
     font-size: var(--text-medium);
     line-height: 1.5;
+}
+
+.say :deep(.name__part) {
+    white-space: normal;
 }
 </style>

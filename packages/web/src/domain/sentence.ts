@@ -4,8 +4,8 @@ const STANDS_OUT_SHARE = 0.2;
 const MANY_CALLS = 1000;
 const FAST_CALL_NS = 100_000;
 
-export const selfOf = (fn: Fn, measure: Measure): number => (measure === 'time' ? fn.selfTime : fn.memory);
-export const totalOf = (fn: Fn, measure: Measure): number => (measure === 'time' ? fn.totalTime : fn.totalMemory);
+export const selfOf = (fn: Fn, measure: Measure): number => (measure === 'time' ? fn.selfTime : (fn.memory ?? 0));
+export const totalOf = (fn: Fn, measure: Measure): number => (measure === 'time' ? fn.totalTime : (fn.totalMemory ?? 0));
 
 export function hottest(functions: Fn[], skip: number | null, measure: Measure = 'time'): number | null {
     let best: number | null = null;

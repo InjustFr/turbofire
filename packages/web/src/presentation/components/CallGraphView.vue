@@ -65,11 +65,11 @@ const reason = computed(() => {
     return t(shown.summary.sampled ? 'measure.noAllocation' : 'measure.noGrowth');
 });
 
-const kept = (query: Record<string, string | number>) => ({ profile: address.profile.value, ...(measure.value === 'memory' ? { measure: 'memory' } : {}), ...query });
+const kept = (query: Record<string, string | number>) => ({ profile: address.profile.value, ...(data.value?.measure === 'memory' ? { measure: 'memory' } : {}), ...query });
 const toCalls = (entry: Named) => address.to('/calls', kept({ fn: entry.id }));
 
 const columns = computed<Column[]>(() => {
-    const value = measure.value === 'time' ? t('graph.value') : t(data.value?.summary.sampled ? 'table.allocated' : 'table.peak');
+    const value = data.value?.measure !== 'memory' ? t('graph.value') : t(data.value.summary.sampled ? 'table.allocated' : 'table.peak');
     const caller = { key: 'caller', label: t('graph.caller'), sortable: true };
     const name = { key: 'name', label: t('table.name'), sortable: true };
     const figures = [
@@ -104,7 +104,7 @@ function choose(id: number): void {
     <section v-if="data && !failure" :aria-busy="loading">
         <h1>{{ t('graph.title') }}</h1>
         <WarningNotes :summary="data.summary" :inflated="data.inflated" />
-        <MeasureSwitch :measure="measure" :summary="data.summary" />
+        <MeasureSwitch :measure="data.measure" :summary="data.summary" />
         <p v-if="reason">{{ reason }}</p>
         <template v-else-if="data.drawing">
             <div v-if="data.chosen" class="chosen">

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import { reading } from '../../application/useReading.ts';
 import { useWorker } from '../../application/useWorker.ts';
+import { sortOf } from '../../domain/table.ts';
 import { useFormat } from '../useFormat.ts';
 import { useNothing } from '../useNothing.ts';
 import FunctionTable from './FunctionTable.vue';
@@ -66,7 +67,7 @@ function typed(): void {
             <template v-else>
                 <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="data.slowest" memory />
                 <PagerBar :page="data.table.page" :pages="data.table.pages" @go="(page) => address.change({ page })" />
-                <NoteLine v-if="data.summary.sampled && address.sort.value === 'call'">{{ t('order.sampled') }}</NoteLine>
+                <NoteLine v-if="data.summary.sampled && sortOf(data.summary, address.sort.value) === 'call'">{{ t('order.sampled') }}</NoteLine>
             </template>
         </template>
     </section>

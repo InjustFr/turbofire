@@ -4,7 +4,7 @@ export interface Link {
     other: number | null;
     calls: number | null;
     time: number;
-    memory: number;
+    memory: number | null;
 }
 
 export interface Fn {
@@ -15,10 +15,10 @@ export interface Fn {
     timePerCall: number | null;
     selfTime: number;
     totalTime: number;
-    selfMemory: number;
+    selfMemory: number | null;
     peak: number | null;
-    memory: number;
-    totalMemory: number;
+    memory: number | null;
+    totalMemory: number | null;
     callers: Link[];
     callees: Link[];
 }
@@ -35,7 +35,7 @@ export interface Row extends Named {
     timePerCall: number | null;
     selfTime: number;
     totalTime: number;
-    memory: number;
+    memory: number | null;
     caller: Named | null | undefined;
     otherCallers: number;
 }
@@ -51,9 +51,10 @@ export interface Summary {
     idle: number | null;
     outside: number;
     peakMemory: number | null;
-    memory: number;
+    memory: number | null;
     calls: number | null;
     droppedCalls: number;
+    droppedSamples: number;
     functionCount: number;
     inflatedTotal: boolean;
 }
@@ -221,7 +222,7 @@ export interface Detail {
         timePerCall: number | null;
         selfTime: number;
         totalTime: number;
-        selfMemory: number;
+        selfMemory: number | null;
         peak: number | null;
     };
     inflated: boolean;

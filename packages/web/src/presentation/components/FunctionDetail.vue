@@ -41,9 +41,13 @@ const figures = computed(() => {
         [estimated(t('fn.perCall')), duration(fn.timePerCall)],
         [estimated(t('fn.self')), duration(fn.selfTime)],
         [estimated(t('fn.total')), duration(fn.totalTime)],
-        [estimated(t('fn.memory')), size(fn.selfMemory)],
-        [t('fn.peak'), size(fn.peak)],
-    ] as const;
+        ...(data.value?.summary.memory === null
+            ? []
+            : [
+                  [estimated(t('fn.memory')), size(fn.selfMemory)],
+                  [t('fn.peak'), size(fn.peak)],
+              ]),
+    ];
 });
 const lists = computed(() =>
     (['callers', 'callees'] as const).map((key) => ({
@@ -84,7 +88,7 @@ function inOrder(list: 'callers' | 'callees'): void {
         <RouterLink :to="address.to('/functions', { profile: address.profile.value })">{{ t('state.backTable') }}</RouterLink>
     </p>
     <article v-if="data && !failure" class="detail" :aria-busy="loading">
-        <h1><FullName :text="data.fn.name" /></h1>
+        <h1 class="detail__title"><FullName :text="data.fn.name" /></h1>
         <p v-if="data.slowest" class="detail__slowest"><Flame class="detail__icon" aria-hidden="true" />{{ t('figure.slowest') }}</p>
         <p class="detail__where">
             <template v-if="location !== null">
@@ -105,7 +109,7 @@ function inOrder(list: 'callers' | 'callees'): void {
                 <dd class="detail__value">{{ value }}</dd>
             </div>
         </dl>
-        <NoteLine v-if="data.summary.sampled">{{ t('table.blankPeak') }} {{ t('table.blankCalls') }}</NoteLine>
+        <NoteLine v-if="data.summary.sampled">{{ data.summary.memory === null ? t('table.blankTimes') : `${t('table.blankPeak')} ${t('table.blankCalls')}` }}</NoteLine>
         <NoteLine v-if="data.summary.sampled && inCallOrder">{{ t('order.sampled') }}</NoteLine>
         <div class="detail__lists">
             <section v-for="list in lists" :key="list.key" class="panel" :class="`detail__${list.key}`">
@@ -152,6 +156,14 @@ function inOrder(list: 'callers' | 'callees'): void {
 </template>
 
 <style scoped>
+.detail__title {
+    overflow-wrap: anywhere;
+}
+
+.detail__title :deep(.name__part) {
+    white-space: normal;
+}
+
 .detail__slowest {
     display: inline-flex;
     gap: var(--space-4);

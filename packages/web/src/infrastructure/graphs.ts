@@ -32,9 +32,10 @@ function keep(loaded: Loaded): Kept {
     return found;
 }
 
-function facts(loaded: Loaded, measure: Measure) {
+function facts(loaded: Loaded, wanted: Measure) {
     const { summary, slowest, hungriest } = loaded;
-    const total = measure === 'time' ? summary.time : summary.memory;
+    const measure = summary.memory === null ? 'time' : wanted;
+    const total = measure === 'time' ? summary.time : (summary.memory ?? 0);
     const drawable = loaded.functions.some((fn) => totalOf(fn, measure) > 0);
     const marked = !drawable ? null : measure === 'time' ? slowest : hungriest;
     return { drawable, facts: { summary, inflated: inflatedNames(loaded), measure, total, marked } };
@@ -109,7 +110,7 @@ function callRows(loaded: Loaded, measure: Measure, chosen: number | null, sort:
     const rows = found.rows.map((index): CallRow => {
         const from = caller[index] as number;
         const link = links[index] as Link;
-        return { key: index, caller: from === -1 ? null : named(functions, from), fn: named(functions, callee[index] as number), calls: link.calls, value: link[measure] };
+        return { key: index, caller: from === -1 ? null : named(functions, from), fn: named(functions, callee[index] as number), calls: link.calls, value: link[measure] ?? 0 };
     });
     return { ...found, rows };
 }
@@ -124,11 +125,11 @@ export interface CallsWanted {
     page: number;
 }
 
-export function callsPage(loaded: Loaded, { measure, fn, opened, last, sort, dir, page: wanted }: CallsWanted): CallsPage | null {
+export function callsPage(loaded: Loaded, { measure: asked, fn, opened, last, sort, dir, page: wanted }: CallsWanted): CallsPage | null {
     const { functions, entry } = loaded;
     if (fn !== null && !functions[fn]) return null;
-    const { drawable, facts: known } = facts(loaded, measure);
-    const { total, marked } = known;
+    const { drawable, facts: known } = facts(loaded, asked);
+    const { measure, total, marked } = known;
     const chosen = fn === null ? null : named(functions, fn);
     if (!drawable) return { ...known, chosen, drawing: null, rows: page<CallRow>([], 1) };
     const graph = { functions, measure, total, marked, path: markedPath(loaded, measure, marked), entry, opened, last: last ?? null };
@@ -162,10 +163,10 @@ export interface FlameWanted {
     least: number;
 }
 
-export function flamePage(loaded: Loaded, { measure, zoom, find, group, sort, dir, page: wanted, least }: FlameWanted): FlamePage {
+export function flamePage(loaded: Loaded, { measure: asked, zoom, find, group, sort, dir, page: wanted, least }: FlameWanted): FlamePage {
     const { functions } = loaded;
-    const { drawable, facts: known } = facts(loaded, measure);
-    const { total, marked } = known;
+    const { drawable, facts: known } = facts(loaded, asked);
+    const { measure, total, marked } = known;
     const empty = { ...known, flame: null, zoom: null, callers: [], skipped: 0, rows: page<PathRow>([], 1), found: null };
     if (!drawable) return empty;
 

@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router';
 import { useAddress } from '../../application/useAddress.ts';
 import { reading } from '../../application/useReading.ts';
 import { useWorker } from '../../application/useWorker.ts';
+import { sortOf } from '../../domain/table.ts';
 import { useFormat } from '../useFormat.ts';
 import { useNothing } from '../useNothing.ts';
 import { useNarrow } from '../useNarrow.ts';
@@ -35,7 +36,7 @@ const nothing = useNothing(() => data.value?.summary);
 const title = computed(() => {
     const all = (data.value?.table.total ?? 0) <= (data.value?.table.rows.length ?? 0);
     const text = t(all ? 'table.listed' : 'table.telling');
-    return address.sort.value === 'call' ? t('table.inCallOrder', { title: text }) : text;
+    return data.value && sortOf(data.value.summary, address.sort.value) === 'call' ? t('table.inCallOrder', { title: text }) : text;
 });
 </script>
 

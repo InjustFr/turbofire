@@ -4,6 +4,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAddress } from '../../application/useAddress.ts';
 import type { Row, Summary } from '../../domain/model.ts';
+import { sortOf } from '../../domain/table.ts';
 import { useFormat } from '../useFormat.ts';
 import { useNarrow } from '../useNarrow.ts';
 import type { Column } from '../columns.ts';
@@ -17,6 +18,7 @@ const { t } = useI18n();
 const { count, duration, size } = useFormat();
 const address = useAddress();
 const narrow = useNarrow();
+const sorted = computed(() => sortOf(props.summary, address.sort.value));
 
 const columns = computed<Column[]>(() => {
     const column = (key: string, text: string, numeric = true): Column => ({
@@ -31,7 +33,7 @@ const columns = computed<Column[]>(() => {
     const perCall = column('timePerCall', t('table.timePerCall'));
     const self = column('selfTime', t('table.selfTime'));
     const total = column('totalTime', t('table.totalTime'));
-    const last = props.memory ? [column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'))] : [];
+    const last = props.memory && props.summary.memory !== null ? [column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'))] : [];
     return narrow.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
 });
 
@@ -46,14 +48,14 @@ function sort(key: string): void {
     <section class="functions panel">
         <div class="functions__order">
             <h2 v-if="title" class="functions__title">{{ title }}</h2>
-            <CallOrder :active="address.sort.value === 'call'" @choose="address.change({ sort: null, dir: null, page: null })" />
+            <CallOrder :active="sorted === 'call'" @choose="address.change({ sort: null, dir: null, page: null })" />
         </div>
         <DataTable
             :label="t('table.title')"
             :columns="columns"
             :rows="rows"
             :row-key="(row) => row.id"
-            :sort="address.sort.value"
+            :sort="sorted"
             :direction="address.direction.value"
             :hot="(row) => row.id === hot"
             @sort="sort"
@@ -85,7 +87,7 @@ function sort(key: string): void {
         </DataTable>
     </section>
     <slot />
-    <NoteLine v-if="summary.sampled">{{ t('table.blankCalls') }} {{ t('table.blankPeak') }}</NoteLine>
+    <NoteLine v-if="summary.sampled">{{ summary.memory === null ? t('table.blankTimes') : `${t('table.blankCalls')} ${t('table.blankPeak')}` }}</NoteLine>
 </template>
 
 <style scoped>
