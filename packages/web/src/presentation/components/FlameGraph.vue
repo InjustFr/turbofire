@@ -419,6 +419,10 @@ async function move(event: KeyboardEvent): Promise<void> {
     .flame__caption--one .flame__legend :deep(.name__part) {
         white-space: nowrap;
     }
+
+    .flame__caption--one .flame__legend :deep(wbr) {
+        display: none;
+    }
 }
 
 .flame__swatch {
