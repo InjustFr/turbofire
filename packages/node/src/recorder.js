@@ -1,9 +1,11 @@
 import { Session } from 'node:inspector';
+import { setFlagsFromString } from 'node:v8';
 import { buildProfile } from './build.js';
 import { writeProfile } from './write.js';
 
 const TIME_INTERVAL_US = 1000;
 const MEMORY_INTERVAL = 32768;
+const INLINING = ['turbo-inlining', 'maglev-inlining'];
 
 function post(session, method, params) {
     const answers = [];
@@ -21,13 +23,13 @@ function connect() {
     return session;
 }
 
-function begin(session, counts, covered) {
+function begin(session, counts, correcting) {
     post(session, 'Profiler.enable');
     post(session, 'Profiler.setSamplingInterval', { interval: TIME_INTERVAL_US });
     if (counts) {
         post(session, 'Profiler.startPreciseCoverage', { callCount: true, detailed: false });
         post(session, 'Profiler.takePreciseCoverage');
-    } else if (!covered) {
+    } else if (correcting) {
         post(session, 'Profiler.startPreciseCoverage', { callCount: false, detailed: false });
         post(session, 'Profiler.stopPreciseCoverage');
     }
@@ -42,10 +44,14 @@ function begin(session, counts, covered) {
 
 export function createRecorder({ outputDir, counts, label }) {
     const covered = !counts && Boolean(process.env.NODE_V8_COVERAGE);
+    const correcting = !counts && !covered;
+    const given = process.execArgv.map((option) => option.replaceAll('_', '-').replace(/^--no-?/, '--no-'));
+    const toggled = correcting ? INLINING.filter((flag) => !given.includes(`--no-${flag}`)) : [];
     let session = null;
     let kept = null;
 
     const release = (used) => {
+        for (const flag of toggled) setFlagsFromString(`--${flag}`);
         if (covered) kept = used;
         else used.disconnect();
     };
@@ -57,7 +63,8 @@ export function createRecorder({ outputDir, counts, label }) {
         start() {
             const next = kept ?? connect();
             try {
-                begin(next, counts, covered);
+                for (const flag of toggled) setFlagsFromString(`--no-${flag}`);
+                begin(next, counts, correcting);
             } catch (error) {
                 release(next);
                 throw error;

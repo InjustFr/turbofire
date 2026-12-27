@@ -357,7 +357,9 @@ async function server(extra: Record<string, string> = {}) {
         `function hit() {}
         function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
         function primes(limit) { const found = []; for (let n = 2; n < limit; n++) { let prime = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break } if (prime) found.push(n) } return found.length }
+        const fresh = () => new Function('function add(a, b) { return (a + b) | 0 } function batch(n) { for (let i = 0; i < 1000; i++) n = add(n, i); return n } let n = 0; for (let i = 0; i < 1e4; i++) n = batch(n); return n')
         require('node:http').createServer((request, response) => {
+            if (request.url === '/fresh') { const run = fresh(); const from = performance.now(); run(); return response.end(String(performance.now() - from)) }
             if (request.url === '/primes') return response.end(String(primes(60000)))
             if (request.url === '/exit') return response.end('bye', () => process.exit())
             if (request.url === '/fib') { const from = performance.now(); fib(27); return response.end(String(performance.now() - from)) }
@@ -450,12 +452,15 @@ describe('recording a server', () => {
     }, TIMEOUT);
 
     it('charges a function that was hot before the recording with its own time and memory, at each recording', async () => {
-        const { child, ask, get } = await server();
+        const { child, ask, call, get } = await server();
         try {
             for (let recording = 0; recording < 2; recording++) {
                 for (let i = 0; i < 5; i++) await get('/primes');
                 await ask('/start');
-                for (let i = 0; i < 20; i++) await get('/primes');
+                for (let i = 0; i < 250; i++) {
+                    await get('/primes');
+                    await call();
+                }
                 const [, path] = await ask('/stop');
                 const profile = read(path);
                 const found = rows(profile)('primes');
@@ -482,6 +487,29 @@ describe('recording a server', () => {
                 await ask('/start');
                 ratios.push(before / await timeFib());
                 await ask('/stop');
+            }
+
+            expect(median(ratios)).toBeGreaterThan(0.65);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('lets V8 inline again after a recording without counts', async () => {
+        const { child, ask, get } = await server();
+        const time = async () => {
+            const times = [];
+            for (let i = 0; i < 5; i++) times.push(Number(await get('/fresh')));
+            return Math.min(...times);
+        };
+        try {
+            const before = await time();
+            const ratios = [];
+            for (let round = 0; round < 5; round++) {
+                await ask('/start');
+                await time();
+                await ask('/stop');
+                ratios.push(before / await time());
             }
 
             expect(median(ratios)).toBeGreaterThan(0.65);
