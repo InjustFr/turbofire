@@ -346,39 +346,47 @@ describe('mcp', () => {
         await client.close();
     });
 
-    it('answers on 1,000,000 nodes', async () => {
-        const SIZE = 1_000_000;
-        const folder = fresh();
+    it('answers on 1,000,000 nodes in a time that does not grow quadratically', async () => {
         const fence = `${'`'.repeat(95)}x`;
-        const write = (name: string, count: number, parent: (index: number) => number): void => {
-            const entries = Array.from({ length: count }, (_, index) => `["${index === 0 ? fence : `f${index}`}",null,0]`);
-            const nodes = Array.from({ length: SIZE }, (_, index) => `[${parent(index)},${index % count},1,1,1,1]`);
-            writeFileSync(
-                join(folder, `${name}.json`),
-                `{"format":"turbofire/1","runtime":"php","runtimeVersion":"8.5.0","mode":"trace","createdAt":1,"label":"big","time":${SIZE},"peakMemory":0,"droppedCalls":0,"outside":[0,0,0],"functions":[${entries.join()}],"nodes":[${nodes.join()}]}`,
-            );
+        const durations = async (size: number): Promise<Map<string, number>> => {
+            const folder = fresh();
+            const write = (name: string, count: number, parent: (index: number) => number): void => {
+                const entries = Array.from({ length: count }, (_, index) => `["${index === 0 ? fence : `f${index}`}",null,0]`);
+                const nodes = Array.from({ length: size }, (_, index) => `[${parent(index)},${index % count},1,1,1,1]`);
+                writeFileSync(
+                    join(folder, `${name}.json`),
+                    `{"format":"turbofire/1","runtime":"php","runtimeVersion":"8.5.0","mode":"trace","createdAt":1,"label":"big","time":${size},"peakMemory":0,"droppedCalls":0,"outside":[0,0,0],"functions":[${entries.join()}],"nodes":[${nodes.join()}]}`,
+                );
+            };
+            write('few', 500, (index) => (index === 0 ? -1 : (Math.imul(index, 0x9e3779b1) >>> 0) % index));
+            write('many', size, () => -1);
+            for (let index = 0; index < 98; index++) copyFileSync(join(folder, 'few.json'), join(folder, `${index}.json`));
+            const client = await served(folder);
+            const found = new Map<string, number>();
+            const timed = async (tool: string, args: object) => {
+                const name = `${tool} ${JSON.stringify(args)}`;
+                for (let round = 0; round < 2; round++) {
+                    const started = performance.now();
+                    expect((await client.call(tool, args)).failed).toBe(false);
+                    found.set(name, Math.min(found.get(name) ?? Infinity, performance.now() - started));
+                }
+            };
+            await timed('list_profiles', {});
+            for (const id of ['few', 'many']) {
+                await timed('hottest_functions', { id });
+                for (const name of ['f1', 'f', fence]) await timed('function_detail', { id, name });
+                await timed('compare_profiles', { before: id, after: id });
+            }
+            await client.close();
+            return found;
         };
-        write('few', 500, (index) => (index === 0 ? -1 : (Math.imul(index, 0x9e3779b1) >>> 0) % index));
-        write('many', SIZE, () => -1);
-        for (let index = 0; index < 98; index++) copyFileSync(join(folder, 'few.json'), join(folder, `${index}.json`));
-        const client = await served(folder);
-        const timed = async (limit: number, tool: string, args: object) => {
-            const started = Date.now();
-            const { failed } = await client.call(tool, args);
-            expect(failed).toBe(false);
-            expect(Date.now() - started).toBeLessThan(limit);
-        };
-        await timed(2000, 'list_profiles', {});
-        for (const id of ['few', 'many']) {
-            await timed(20_000, 'hottest_functions', { id });
-            await timed(20_000, 'function_detail', { id, name: 'f1' });
-            await timed(20_000, 'function_detail', { id, name: 'f' });
-            await timed(20_000, 'function_detail', { id, name: fence });
-            await timed(20_000, 'compare_profiles', { before: id, after: id });
+        const small = await durations(100_000);
+        const large = await durations(1_000_000);
+        for (const [name, duration] of large) {
+            const limit = name.startsWith('list_profiles') ? 5 : 50;
+            expect(duration / Math.max(small.get(name) as number, 20), name).toBeLessThan(limit);
         }
-        await timed(2000, 'list_profiles', {});
-        await client.close();
-    }, 240_000);
+    }, 480_000);
 
     it('reads a profile recorded by the Node agent', async () => {
         const folder = fresh();
