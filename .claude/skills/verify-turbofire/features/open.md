@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-List of recent profiles, overview (sentence, four figures, flame graph, ten telling functions in call order), function table (call order, sort, search, pages), function detail (callers, callees, call stack, copy), call graph ("more" buttons, folds, one function with its callers and callees, list of calls), flame graph page (zoom, search, list of blocks), both in time or memory, comparison, refusals.
+List of recent profiles, overview (sentence, four figures, flame graph, ten telling functions in call order), function table (call order, sort, search, pages), function detail (callers, callees, call stack, copy), call graph ("more" buttons, folds, one function with its callers and callees, list of calls), flame graph page (zoom, search, list of blocks), both in time or memory, comparison, refusals, `--listen` for a container, a folder that cannot be read.
 
 ## How to get to it (user POV)
 

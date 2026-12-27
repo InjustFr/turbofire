@@ -335,7 +335,7 @@ export interface Listing {
     profiles: Listed[];
 }
 
-export type FailureCode = 'unreachable' | 'missing' | 'invalid' | 'tooLarge' | 'tooManyFunctions' | 'incomparable' | 'noFunction' | 'crashed';
+export type FailureCode = 'unreachable' | 'missing' | 'invalid' | 'tooLarge' | 'tooManyFunctions' | 'incomparable' | 'noFunction' | 'crashed' | 'folder';
 
 export interface Failure {
     code: FailureCode;

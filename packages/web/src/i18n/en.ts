@@ -12,6 +12,7 @@ export const en = {
         incomparable: 'These two profiles do not compare.',
         noFunction: 'This function is not in this profile.',
         crashed: 'The page could not process this profile.',
+        folder: 'The server cannot read the profile folder.',
         backTable: 'Back to the functions',
         backCompare: 'Back to the comparison',
     },

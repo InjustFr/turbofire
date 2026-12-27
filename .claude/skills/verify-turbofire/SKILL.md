@@ -22,6 +22,7 @@ Today's surfaces are the PHP extension (a CLI script traced with `TURBOFIRE_TRAC
 | Do `run` and `report` work? | `npm ci`, `make test-run`, `npm test`, then [run](features/run.md) and [report](features/report.md) |
 | Does the MCP server answer an assistant? | `npm test`, `make test-run`, then [mcp](features/mcp.md) |
 | Does the web interface work? | `make journey`, then [open](features/open.md) |
+| Do the interface image and the compose demo work? | `make demo`, then [demo](features/demo.md) |
 | What does a trace of this script give? | `.claude/skills/verify-turbofire/drive.sh <script.php> [name]` |
 | Are counts, memory and time right? | `make accuracy` |
 | Do web requests, tokens and workers behave? | `make worker` (`WORKER_IMAGE=<local FrankenPHP image>` to avoid a download) |

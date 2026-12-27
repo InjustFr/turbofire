@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { listing, serve } from '../src/open.ts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { address, listing, open, serve } from '../src/open.ts';
 import { writeProfile } from './profiles.ts';
 import { turbofire } from './turbofire.ts';
 
@@ -13,8 +13,8 @@ const dist = join(root, 'dist');
 let served: Awaited<ReturnType<typeof serve>>;
 let good = '';
 
-function get(path: string, options: { host?: string; method?: string } = {}): Promise<{ status: number; body: string; policy: string }> {
-    const { port, host } = new URL(served.url);
+function get(path: string, options: { host?: string; method?: string; from?: typeof served } = {}): Promise<{ status: number; body: string; policy: string }> {
+    const { port, host } = new URL((options.from ?? served).url);
     return new Promise((done, failed) => {
         request({ host: '127.0.0.1', port, path, method: options.method ?? 'GET', headers: { host: options.host ?? host } }, (response) => {
             let body = '';
@@ -108,6 +108,66 @@ describe('the list of open', () => {
         const found = listing(join(root, 'many'), old.slice(join(root, 'many').length + 1));
         expect([found.total, found.profiles.length]).toEqual([102, 101]);
         expect(found.profiles.map((entry) => join(root, 'many', entry.name))).toContain(old);
+    });
+});
+
+describe('open with a listening address', () => {
+    it('answers the Host 127.0.0.1 with any port, and no other', async () => {
+        const running = await serve(folder, dist, undefined, { host: '0.0.0.0', port: 0 });
+        try {
+            expect(running.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+            for (const host of ['127.0.0.1', '127.0.0.1:1234']) expect((await get('/api/profiles', { host, from: running })).status).toBe(200);
+            for (const host of ['evil.example:7227', 'localhost:7227', '0.0.0.0:7227', 'interface:7227', '127.0.0.1.evil.example']) {
+                const answer = await get(`/api/profiles/${good}`, { host, from: running });
+                expect([answer.status, answer.body]).toEqual([421, 'unknown host']);
+            }
+        } finally {
+            running.server.close();
+        }
+    });
+
+    it('refuses any other port than its own without the option', async () => {
+        expect((await get('/', { host: '127.0.0.1:1' })).status).toBe(421);
+    });
+
+    it.each(['7227', 'localhost:1', '::1:1', '1.2.3.4:65536', '1.2.3:1', '0.0.0.0:'])('does not take %s', (value) => {
+        expect(address(value)).toBeNull();
+    });
+
+    it.each([
+        [['open', '--listen'], 2, 'Usage:'],
+        [['open', '--listen', 'localhost:1'], 2, '--listen needs'],
+    ])('refuses %j', (args, code, message) => {
+        const { status, stderr } = turbofire(args, { cwd: root });
+        expect(status).toBe(code);
+        expect(stderr).toContain(message);
+    });
+
+    it.each([
+        ['192.0.2.1', () => 0, 'this machine has no such address'],
+        ['127.0.0.1', () => Number(new URL(served.url).port), 'the port is taken'],
+    ])('says in one line why it cannot listen on %s', async (host, port, reason) => {
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        try {
+            expect(await open(undefined, { host, port: port() }, dist)).toBe(1);
+            expect(stderr.mock.calls).toEqual([[`turbofire: cannot listen on ${host}:${port()}: ${reason}\n`]]);
+        } finally {
+            stderr.mockRestore();
+        }
+    });
+
+    it.skipIf(process.getuid?.() === 0)('says why a folder cannot be read', async () => {
+        const closed = join(root, 'closed');
+        mkdirSync(closed, { mode: 0o000 });
+        const running = await serve(closed, dist);
+        try {
+            const answer = await get('/api/profiles', { from: running });
+            expect([answer.status, answer.body]).toEqual([403, 'permission denied']);
+            expect(listing(join(root, 'nowhere'))).toEqual({ total: 0, profiles: [] });
+        } finally {
+            running.server.close();
+            chmodSync(closed, 0o700);
+        }
     });
 });
 

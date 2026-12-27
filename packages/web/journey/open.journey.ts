@@ -139,7 +139,7 @@ test.beforeEach(({ page }) => {
     });
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => {
-        if (message.type() === 'error' && !message.text().includes('422')) errors.push(message.text());
+        if (message.type() === 'error' && !message.text().includes('422') && !message.text().includes('403')) errors.push(message.text());
     });
 });
 
@@ -398,6 +398,25 @@ test('a broken file says why and leads back to the list', async ({ page }) => {
     await expect(page.getByRole('alert')).toContainText('not valid JSON');
     await page.getByRole('link', { name: 'Back to the list of profiles' }).click();
     await expect(headline(page)).toHaveText('Recent profiles');
+});
+
+test('a folder the server cannot read is said, with a retry, on a narrow screen', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    let asked = 0;
+    await page.route('**/api/profiles', async (route) => {
+        asked++;
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'permission denied' });
+    });
+    for (const path of ['', '#/compare']) {
+        await page.goto(`${address.split('#')[0] ?? ''}${path}`);
+        await expect(page.getByRole('alert')).toContainText('The server cannot read the profile folder.');
+        await expect(page.getByRole('alert')).toContainText('permission denied');
+        await expect(page.getByText('No profile yet.')).toHaveCount(0);
+        const before = asked;
+        await press(page, 'Retry', 'button');
+        await expect.poll(() => asked).toBeGreaterThan(before);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    }
 });
 
 test.describe('in a French browser', () => {

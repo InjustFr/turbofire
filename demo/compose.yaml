@@ -1,0 +1,42 @@
+name: turbofire-demo
+
+services:
+  php:
+    build:
+      context: ./php
+      additional_contexts:
+        extension: ../extension
+    user: "1000:1000"
+    init: true
+    environment:
+      TURBOFIRE_TOKEN: demo-only-token
+    ports:
+      - "127.0.0.1:${DEMO_PHP_PORT:-8000}:8000"
+    volumes:
+      - profiles:/tmp/turbofire
+
+  node:
+    build:
+      context: ./node
+      additional_contexts:
+        agent: ../packages/node
+    user: "1000:1000"
+    init: true
+    environment:
+      TURBOFIRE_TOKEN: demo-only-token
+    ports:
+      - "127.0.0.1:${DEMO_NODE_PORT:-8001}:8001"
+    volumes:
+      - profiles:/tmp/turbofire
+
+  interface:
+    build: ..
+    user: "1000:1000"
+    read_only: true
+    ports:
+      - "127.0.0.1:${DEMO_INTERFACE_PORT:-7227}:7227"
+    volumes:
+      - profiles:/tmp/turbofire:ro
+
+volumes:
+  profiles:

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning --max-old-space-size=8192 --max-semi-space-size=128
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { reportComparison } from './compare.ts';
-import { open } from './open.ts';
+import { address, open } from './open.ts';
 import { report } from './report.ts';
 import { run } from './run.ts';
 import { visible } from './text.ts';
@@ -10,6 +10,10 @@ const USAGE = `Usage:
   turbofire run <script.php> [args]   trace a PHP script; every argument after it goes to the script
   turbofire open [profile]            browse the profiles of /tmp/turbofire, or of the folder of this one,
                                       in the web interface; stop it with Ctrl+C
+      --listen <IPv4 address>:<port>  listen there instead of a free port of 127.0.0.1. Only the Host
+                                      127.0.0.1 is answered, with any port, but that is no password:
+                                      whoever reaches the port can read the profiles. Meant for a
+                                      container whose port is published on 127.0.0.1
   turbofire report <profile> [options]
                                       print a summary of a profile
   turbofire report --compare <before> <after> [options]
@@ -44,11 +48,14 @@ function runCommand(args: string[]): Promise<number> | number {
 }
 
 function openCommand(args: string[]): Promise<number> | number {
-    const { values, positionals } = parse(args, { help: { type: 'boolean', short: 'h' } });
+    const { values, positionals } = parse(args, { help: { type: 'boolean', short: 'h' }, listen: { type: 'string' } });
     if (values['help'] === true) return help();
     const [path, extra] = positionals;
     if (extra !== undefined) throw new UsageError(`unexpected argument ${extra}`);
-    return open(path);
+    const given = values['listen'];
+    const listen = typeof given === 'string' ? address(given) : undefined;
+    if (listen === null) throw new UsageError('--listen needs <IPv4 address>:<port from 0 to 65535>');
+    return open(path, listen);
 }
 
 function reportCommand(args: string[]): number {
@@ -81,6 +88,7 @@ async function mcpCommand(args: string[]): Promise<number> {
     if (values.help === true) return help();
     const [folder, extra] = positionals;
     if (extra !== undefined) throw new UsageError(`unexpected argument ${extra}`);
+    process.once('SIGTERM', () => process.exit(0));
     const { serve } = await import('./mcp.ts');
     return serve(folder);
 }
