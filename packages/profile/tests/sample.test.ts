@@ -130,6 +130,56 @@ describe('a sample profile', () => {
         expect(refusal(change)).toBe(message);
     });
 
+    it('has no lines unless the profile holds them, and leaves every figure alone when it does', () => {
+        const without = sample(JSON.stringify(valid));
+        const lines = [[0, 10, [[3, 4, true, ['primes', 3]], [7, 6, false, null]]]];
+        const withLines = sample(JSON.stringify({ ...valid, lines }));
+        const bare = (profile: SampleProfile) => analyze(profile).functions.map(({ own, ...row }) => [own === null, row]);
+
+        expect(without.lines).toEqual([]);
+        expect(analyze(without).functions.map((row) => row.own)).toEqual([null, null, null]);
+        expect(bare(withLines).map(([, row]) => row)).toEqual(bare(without).map(([, row]) => row));
+        expect(analyze(withLines).functions[0]?.own).toEqual({
+            samples: 10,
+            lines: [
+                { line: 7, samples: 6, outside: false, possible: null },
+                { line: 3, samples: 4, outside: true, possible: { name: 'primes', line: 3 } },
+            ],
+        });
+    });
+
+    it('adds up the lines of functions merged into one, and keeps 5', () => {
+        const line = (at: number, samples: number) => [at, samples, false, null];
+        const lines = [
+            [1, 20, [line(1, 9), line(2, 5), line(3, 3), line(4, 2), line(5, 1)]],
+            [3, 10, [line(2, 6), line(6, 4)]],
+        ];
+        const merged = analyze(sample(JSON.stringify({ ...valid, lines }))).functions[1]?.own;
+
+        expect(merged?.samples).toBe(30);
+        expect(merged?.lines.map(({ line: at, samples }) => [at, samples])).toEqual([[2, 11], [1, 9], [6, 4], [3, 3], [4, 2]]);
+    });
+
+    it.each<[unknown, string]>([
+        [{}, 'lines: expected an array'],
+        [[[0, 1]], 'lines[0]: expected an array [function, samples, lines]'],
+        [[[4, 1, []]], 'lines[0] function: expected an index of functions'],
+        [[[0, 1, []], [0, 1, []]], 'lines[1] function: expected a function not listed before'],
+        [[[0, 0, []]], 'lines[0] samples: expected an exact integer of at least 1'],
+        [[[0, 1, 2]], 'lines[0] lines: expected an array'],
+        [[[0, 1, [[1, 1, false]]]], 'lines[0] lines[0]: expected an array [line, samples, outside, possible]'],
+        [[[0, 1, [[0, 1, false, null]]]], 'lines[0] lines[0] line: expected an exact integer of at least 1'],
+        [[[0, 1, [[1, 0.5, false, null]]]], 'lines[0] lines[0] samples: expected an exact integer of at least 1'],
+        [[[0, 1, [[1, 1, 1, null]]]], 'lines[0] lines[0] outside: expected a boolean'],
+        [[[0, 1, [[1, 1, false, ['f', 1]]]]], 'lines[0] lines[0] possible: expected null, as the line is not outside'],
+        [[[0, 1, [[1, 1, true, 'f']]]], 'lines[0] lines[0] possible: expected null or an array [name, line]'],
+        [[[0, 1, [[1, 1, true, [1, 1]]]]], 'lines[0] lines[0] possible name: expected a string'],
+        [[[0, 1, [[1, 1, true, ['f', 0]]]]], 'lines[0] lines[0] possible line: expected an exact integer of at least 1'],
+        [[[0, 1, [[1, 1, false, null], [2, 1, false, null]]]], 'lines[0] lines: expected no more samples than the total of the function'],
+    ])('refuses the lines %j', (lines, message) => {
+        expect(refusal({ lines })).toBe(message);
+    });
+
     it('cannot be read as exact without checking its mode, as far as the types go', () => {
         expectTypeOf<Profile>().not.toHaveProperty('time');
         expectTypeOf<Profile>().not.toHaveProperty('peakMemory');

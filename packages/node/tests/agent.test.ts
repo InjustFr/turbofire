@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { analyze, readProfile, type SampleProfile } from '../../profile/src/index.ts';
-import { buildProfile } from '../src/build.js';
+import { buildProfile, listFunctions } from '../src/build.js';
 
 const AGENT = new URL('../src/agent.js', import.meta.url).href;
 const ROOT = mkdtempSync(join(tmpdir(), 'turbofire-'));
@@ -99,12 +99,98 @@ describe('the order of the nodes', () => {
     });
 });
 
+describe('the lines of the own time', () => {
+    const text = [
+        'function hit() {}',
+        '',
+        'function primes(limit) {',
+        '}',
+        'function handler() {',
+        '  for (;;) {}',
+        '  primes();',
+        '}',
+        '',
+        'function a() {} function b() {}',
+        '',
+        '',
+        '',
+        '',
+        '',
+    ].join('\n');
+    const offset = (line: number): number => text.split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+    const range = (functionName: string, from: number, to: number) => ({ functionName, ranges: [{ startOffset: offset(from), endOffset: offset(to + 1) - 1, count: 1 }] });
+    const frame = (functionName: string, line: number) => ({ functionName, scriptId: '7', url: 'file:///app.js', lineNumber: line - 1, columnNumber: 9 });
+
+    function built(positionTicks: [number, number][], { primes = false, refused = false } = {}) {
+        const listed = new Map();
+        listFunctions(listed, [{ scriptId: '7', url: 'file:///app.js', functions: [range('', 1, 14), range('hit', 1, 1), range('primes', 3, 4), range('a', 10, 10), { functionName: 'b', ranges: [{ startOffset: offset(10) + 16, endOffset: offset(10) + 31, count: 1 }] }] }]);
+        const ticks = positionTicks.map(([line, count]) => ({ line, ticks: count }));
+        const hitCount = positionTicks.reduce((total, [, count]) => total + count, 0);
+        const handler = { id: 2, callFrame: frame('handler', 5), hitCount, positionTicks: ticks, children: primes ? [3] : [] };
+        const profile = buildProfile({
+            cpu: {
+                nodes: [{ id: 1, callFrame: frame('(root)', 0), children: [2] }, handler, ...(primes ? [{ id: 3, callFrame: frame('primes', 3), children: [] }] : [])],
+                samples: primes ? [2, 3] : [2],
+                timeDeltas: [1000, 1000],
+                startTime: 0,
+                endTime: 2000,
+            },
+            heap: { head: { id: 1, callFrame: frame('(root)', 0), selfSize: 0, children: [] } },
+            coverage: null,
+            source: () => (refused ? null : text),
+            listed,
+            lastLine: ((_script: string, line: number) => (refused ? null : line === 4 ? 8 : 4)) as unknown as () => null,
+        }) as unknown as { functions: [string][]; nodes: unknown[]; lines: [number, number, unknown[]][] };
+        return profile;
+    }
+
+    it.each([false, true])('names the function declared before a line outside, in the profile or not: %s', (primes) => {
+        const profile = built([[3, 6], [6, 2], [3, 2]], { primes });
+
+        expect(profile.lines).toEqual([[0, 10, [[3, 8, true, ['primes', 3]], [6, 2, false, null]]]]);
+        expect(profile.functions.map(([name]) => name)).toEqual(primes ? ['handler', 'primes'] : ['handler']);
+    });
+
+    it('keeps the line of a call as an ordinary line, and 5 lines at most', () => {
+        const profile = built([[7, 9], [6, 5], [5, 4], [8, 3], [1, 2], [2, 1]]);
+
+        expect(profile.lines).toEqual([[0, 24, [[7, 9, false, null], [6, 5, false, null], [5, 4, false, null], [8, 3, false, null], [1, 2, true, ['hit', 1]]]]]);
+    });
+
+    it('names nothing for a line past the end of the file, between functions, or where several are declared', () => {
+        const profile = built([[530, 3], [2, 2], [10, 1]]);
+
+        expect(profile.lines).toEqual([[0, 6, [[530, 3, true, null], [2, 2, true, null], [10, 1, true, null]]]]);
+    });
+
+    it('keeps what is known when V8 gives no source and no end', () => {
+        const profile = built([[3, 2], [530, 1]], { refused: true });
+
+        expect(profile.lines).toEqual([[0, 3, [[3, 2, true, null], [530, 1, false, null]]]]);
+    });
+
+    it('changes no figure', () => {
+        const { lines, ...figures } = built([[3, 8], [6, 2]]);
+
+        expect(lines).toHaveLength(1);
+        expect(figures).toEqual({ time: 2_000_000, idle: 0, outside: [1_000_000, 0], functions: [['handler', '/app.js', 5, null]], nodes: [[-1, 0, 1_000_000, 0]] });
+    });
+});
+
 describe('recording a program', () => {
     it.each(['app.mjs', 'app.cjs'])('covers %s from start to exit without a warning', (name) => {
         const result = run(app(name, `${WORK}spin(100); console.log('done')`));
 
         expect([result.status, result.stdout, result.stderr]).toEqual([0, 'done\n', '']);
         expect(rows(only(result.out))('spin')?.inclusive.estimatedTime).toBeGreaterThan(50e6);
+    });
+
+    it('gives the lines of a program recorded to its end, all inside a function that calls none', () => {
+        const script = app('app.cjs', `${WORK}spin(200)`);
+        const own = rows(only(run(script).out))('spin')?.own;
+
+        expect(own?.samples).toBeGreaterThan(50);
+        expect(own?.lines.map((line) => [line.line, line.outside])).toEqual(own?.lines.map(() => [1, false]));
     });
 
     it.each([{}, { TURBOFIRE_TRACE: '0' }, { TURBOFIRE_TOKEN: '' }])('does nothing when not asked: %j', (extra) => {
@@ -361,6 +447,7 @@ async function server(extra: Record<string, string> = {}) {
         require('node:http').createServer((request, response) => {
             if (request.url === '/fresh') { const run = fresh(); const from = performance.now(); run(); return response.end(String(performance.now() - from)) }
             if (request.url === '/primes') return response.end(String(primes(60000)))
+            if (request.url === '/handle') { let total = 0; for (let i = 0; i < 2e6; i++) total = (total + i) | 0; return response.end(String(total + primes(20000))) }
             if (request.url === '/exit') return response.end('bye', () => process.exit())
             if (request.url === '/fib') { const from = performance.now(); fib(27); return response.end(String(performance.now() - from)) }
             for (let i = 0; i < 1000; i++) hit()
@@ -472,6 +559,26 @@ describe('recording a server', () => {
             }
 
             expect(median(ratios)).toBeLessThan(0.5);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('gives the lines of a handler and names the hot function on its own lines outside it', async () => {
+        const { child, ask, get } = await server();
+        try {
+            for (let i = 0; i < 300; i++) await get('/handle');
+            for (let recording = 0; recording < 2; recording++) {
+                await ask('/start');
+                for (let i = 0; i < 100; i++) await get('/handle');
+                const [, path] = await ask('/stop');
+                const profile = read(path);
+                const handlers = analyze(profile).functions.filter((row) => row.file?.endsWith('server.cjs') && row.line > 4 && row.own !== null);
+                const onPrimes = handlers.flatMap((row) => row.own?.lines ?? []).filter((line) => line.outside && line.line === 3);
+
+                expect(handlers.length).toBeGreaterThan(0);
+                expect(onPrimes.map((line) => line.possible)).toEqual(onPrimes.map(() => ({ name: 'primes', line: 3 })));
+            }
         } finally {
             child.kill('SIGKILL');
         }

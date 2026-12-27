@@ -55,6 +55,13 @@ const idle = computed(() => {
             <template #some>{{ caller.params.some }}</template>
             <template #calls>{{ caller.params.calls }}</template>
         </i18n-t>
+        <template v-if="sentence.inlined && sentence.target">
+            {{ ' ' }}
+            <i18n-t :keypath="sentence.inlined.possible === null ? 'say.inlined' : 'say.inlinedPossibly'" scope="global" tag="span">
+                <template #name><FullName :text="sentence.target.name" /></template>
+                <template #possible><FullName :text="sentence.inlined.possible ?? ''" /></template>
+            </i18n-t>
+        </template>
         <template v-if="garbage !== null">{{ ' ' }}{{ t('say.garbage', { share: share(garbage) }) }}</template>
         <template v-if="idle">{{ ' ' }}{{ t('say.idle', idle) }}</template>
         <template v-if="sentence.outsideLarger && sentence.target">

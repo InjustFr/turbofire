@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const AGENT = new URL('.', import.meta.url).href;
 const AGENT_PATH = fileURLToPath(AGENT);
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
+const LINES_KEPT = 5;
 const RESUMABLE = /^(async\b|\*|function(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/.*[\n\r\u2028\u2029])*\*)/;
 
 const isAgent = (url) => url.startsWith(AGENT) || url.startsWith(AGENT_PATH);
@@ -57,6 +58,13 @@ function bySight(roots, childrenOf) {
     return found.sort(([a], [b]) => a.id - b.id);
 }
 
+function addTicks(ticks, fn, { hitCount = 0, positionTicks }) {
+    const own = ticks.get(fn) ?? { samples: 0, lines: new Map() };
+    own.samples += hitCount;
+    for (const { line, ticks: count } of positionTicks) own.lines.set(line, (own.lines.get(line) ?? 0) + count);
+    ticks.set(fn, own);
+}
+
 function addTimes(tree, { nodes, samples = [], timeDeltas = [], startTime, endTime }) {
     const self = new Map();
     let sampled = 0;
@@ -70,6 +78,7 @@ function addTimes(tree, { nodes, samples = [], timeDeltas = [], startTime, endTi
     const childrenOf = (node) => (node.children ?? []).map((id) => byId.get(id));
     const roots = nodes[0] ? childrenOf(nodes[0]) : [];
     const indexOf = new Map();
+    const ticks = new Map();
     for (const [node, caller] of bySight(roots, childrenOf)) {
         const { callFrame } = node;
         const time = (self.get(node.id) ?? 0) * 1000;
@@ -79,9 +88,10 @@ function addTimes(tree, { nodes, samples = [], timeDeltas = [], startTime, endTi
             const index = tree.child(caller === null ? -1 : indexOf.get(caller), callFrame);
             tree.nodes[index].time += time;
             indexOf.set(node, index);
+            if (node.positionTicks) addTicks(ticks, tree.nodes[index].fn, node);
         }
     }
-    return totals;
+    return { ...totals, ticks };
 }
 
 function addMemory(tree, head) {
@@ -164,9 +174,86 @@ function displayName(name, file, line, topLevel) {
     return file === null ? '{closure}' : `{closure:${file}:${line}}`;
 }
 
-export function buildProfile({ cpu, heap, coverage, source }) {
+export function listFunctions(listed, coverage) {
+    for (const { scriptId, url, functions } of coverage) {
+        if (url.startsWith('wasm:') || isAgent(url) || filePath(url) === null) continue;
+        const known = listed.get(scriptId) ?? new Map();
+        functions.forEach(({ functionName: name, ranges: [{ startOffset: start, endOffset: end }] }, index) => {
+            const topLevel = index === 0 && name === '' && start === 0;
+            if (!topLevel && !name.startsWith('<')) known.set(`${start} ${end}`, { name, start, end });
+        });
+        listed.set(scriptId, known);
+    }
+}
+
+function readText(text) {
+    if (text === null) return { starts: null, length: null };
+    const starts = lineStarts(text);
+    return { starts, length: starts.length - (starts.at(-1) === text.length ? 1 : 0) };
+}
+
+function readScript(scriptId, file, frames, { source, listed, lastLine }) {
+    const text = source(scriptId, file);
+    const ranges = [...(listed.get(scriptId)?.values() ?? [])];
+    const { starts, length } = readText(text !== null && ranges.every(({ end }) => end <= text.length) ? text : null);
+    const known = starts === null ? [] : ranges;
+    const declared = known.map(({ name, start, end }) => ({ name, line: lineAt(starts, start), end: lineAt(starts, end - 1) }));
+    const ends = new Map();
+    for (const { functionName: name, lineNumber, columnNumber } of frames) {
+        if (lineNumber < 0 || (lineNumber === 0 && columnNumber === 0 && name === '')) continue;
+        const line = lineNumber + 1;
+        const same = declared.find((entry) => entry.name === name && entry.line === line);
+        const end = lastLine(scriptId, lineNumber, columnNumber) ?? same?.end ?? null;
+        ends.set(`${lineNumber} ${columnNumber} ${name}`, end);
+        if (!same) declared.push({ name, line, end });
+    }
+    return { length, declared, ends };
+}
+
+function possibleAt(declared, file, line) {
+    const around = declared.filter((entry) => entry.line <= line && (entry.end === null || entry.end >= line));
+    const nearest = around.reduce((most, entry) => Math.max(most, entry.line), 0);
+    const found = around.filter((entry) => entry.line === nearest);
+    return found.length === 1 ? [displayName(found[0].name, file, nearest, false), nearest] : null;
+}
+
+function ownLines(ticks, tree, functions, indexOfFunction, readers) {
+    const framesOf = new Map();
+    for (const fn of indexOfFunction.keys()) {
+        const frame = tree.frame(fn);
+        const frames = framesOf.get(frame.scriptId) ?? [];
+        frames.push(frame);
+        framesOf.set(frame.scriptId, frames);
+    }
+    const scripts = new Map();
+    const found = [];
+    for (const [fn, index] of indexOfFunction) {
+        const own = ticks.get(fn);
+        const file = functions[index][1];
+        if (!own || file === null) continue;
+        const { scriptId, functionName, lineNumber, columnNumber } = tree.frame(fn);
+        let script = scripts.get(scriptId);
+        if (!script) {
+            script = readScript(scriptId, file, framesOf.get(scriptId), readers);
+            scripts.set(scriptId, script);
+        }
+        const first = lineNumber + 1;
+        const last = script.ends.get(`${lineNumber} ${columnNumber} ${functionName}`) ?? script.length ?? Infinity;
+        const sorted = [...own.lines].sort(([a, most], [b, count]) => count - most || a - b);
+        const samples = Math.max(own.samples, sorted.reduce((total, [, count]) => total + count, 0));
+        const lines = sorted.slice(0, LINES_KEPT).map(([line, count]) => {
+            const outside = line < first || line > last;
+            const inFile = script.length === null || line <= script.length;
+            return [line, count, outside, outside && inFile ? possibleAt(script.declared, file, line) : null];
+        });
+        if (lines.length > 0) found.push([index, samples, lines]);
+    }
+    return found;
+}
+
+export function buildProfile({ cpu, heap, coverage, source, listed = new Map(), lastLine = () => null }) {
     const tree = createTree();
-    const { idle, outside } = addTimes(tree, cpu);
+    const { idle, outside, ticks } = addTimes(tree, cpu);
     const outsideMemory = addMemory(tree, heap.head);
     const scripts = coverage === null ? new Map() : readScripts(coverage, source);
 
@@ -213,5 +300,7 @@ export function buildProfile({ cpu, heap, coverage, source }) {
         }
     }
 
-    return { time, idle, outside: [outside, outsideMemory], functions, nodes };
+    const lines = ownLines(ticks, tree, functions, indexOfFunction, { source, listed, lastLine });
+
+    return { time, idle, outside: [outside, outsideMemory], functions, nodes, lines };
 }

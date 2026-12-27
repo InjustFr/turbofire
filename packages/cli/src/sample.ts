@@ -12,6 +12,48 @@ interface SampleLine {
     estimatedInclusiveTimeNs: number;
     estimatedSelfMemoryBytes: number | null;
     mainCaller: { name: string | null; estimatedInclusiveTimeNs: number } | null;
+    lines?: ShownLine[];
+}
+
+interface ShownLine {
+    line: number;
+    estimatedSelfTimeShare: number;
+    outsideFunction: boolean;
+    possibleFunction: { name: string; line: number } | null;
+}
+
+function linesOf({ own }: SampleFunctionRow): ShownLine[] {
+    if (own === null) return [];
+    return own.lines.map(({ line, samples, outside, possible }) => ({
+        line,
+        estimatedSelfTimeShare: samples / own.samples,
+        outsideFunction: outside,
+        possibleFunction: possible === null ? null : { name: shorten(possible.name, 'ends'), line: possible.line },
+    }));
+}
+
+const share = (part: number): string => (part < 0.01 ? '~<1%' : `~${Math.round(part * 100)}%`);
+
+function inlined({ outsideFunction, possibleFunction: possible }: ShownLine): string {
+    if (!outsideFunction) return '';
+    const named = possible === null ? '' : `, possibly ${code(possible.name)} (declared on line ${possible.line})`;
+    return `outside the function: this time is in code V8 inlined into it${named}`;
+}
+
+function linesTable(name: string, lines: ShownLine[]): string[] {
+    return [
+        `Lines of the self time of ${code(name)}, with their estimated share of it:`,
+        table(
+            ['Line', 'Share', 'Inlined code'],
+            lines.map((entry) => [entry.line, share(entry.estimatedSelfTimeShare), inlined(entry)]),
+        ),
+    ];
+}
+
+export function linesMarkdown(functions: SampleFunctionRow[], index: number): string[] {
+    const row = functions[index] as SampleFunctionRow;
+    const lines = linesOf(row);
+    return lines.length === 0 ? [] : linesTable(shorten(row.name, 'ends'), lines);
 }
 
 const isNodeOwn = ({ file }: SampleFunctionRow): boolean => file === null || file.startsWith('node:');
@@ -67,6 +109,11 @@ export function sampleFacts(profile: SampleProfile, limit: number, functions = a
     const garbage = functions.find(isGarbageCollection)?.self.estimatedTime ?? 0;
     const rank = (figure: (entry: SampleFunctionRow) => number): SampleLine[] =>
         top(functions, (entry) => (isGarbageCollection(entry) ? 0 : figure(entry)), ties, limit).map((index) => lineOf(functions, index));
+    const rankWithLines = (): SampleLine[] =>
+        top(functions, (entry) => (isGarbageCollection(entry) ? 0 : entry.self.estimatedTime), ties, limit).map((index) => {
+            const lines = linesOf(functions[index] as SampleFunctionRow);
+            return { ...lineOf(functions, index), ...(lines.length === 0 ? {} : { lines }) };
+        });
     const leftOut = (entry: SampleFunctionRow): boolean => isNodeOwn(entry) && entry.self.estimatedTime === 0;
     const leftOutCount = ranked.filter((entry) => leftOut(entry) && entry.inclusive.estimatedTime > 0).length;
     const php = profile.runtime === 'php';
@@ -104,7 +151,7 @@ export function sampleFacts(profile: SampleProfile, limit: number, functions = a
             ...(profile.droppedSamples ? [`${profile.droppedSamples} samples did not fit (limit turbofire.max_nodes): their time is counted in the closest caller that did.`] : []),
         ],
         rankings: {
-            selfTime: rank((entry) => entry.self.estimatedTime),
+            selfTime: rankWithLines(),
             inclusiveTime: rank((entry) => (leftOut(entry) ? 0 : entry.inclusive.estimatedTime)),
             memory: allocated === null ? null : rank((entry) => entry.self.estimatedMemory ?? 0),
             calls: profile.counts ? rank((entry) => entry.calls ?? 0) : null,
@@ -126,7 +173,7 @@ export const COLUMNS = ['Function', 'Calls', 'Self', 'Inclusive', 'Allocated mem
 export const time = (ns: number): string => `~${duration(ns)}`;
 const memory = (bytes: number): string => `~${size(bytes)}`;
 
-export function cells({ name, file, line, calls, mainCaller: main, ...figures }: SampleLine): (string | number)[] {
+export function cells({ name, file, line, calls, mainCaller: main, ...figures }: Omit<SampleLine, 'lines'>): (string | number)[] {
     return [
         code(name),
         calls ?? 'not counted',
@@ -162,6 +209,7 @@ export function sampleMarkdown(facts: SampleFacts): string {
     for (const [name, lines] of Object.entries(facts.rankings) as [keyof typeof TITLES, SampleLine[] | null][]) {
         if (lines === null || lines.length === 0) continue;
         parts.push(`## ${TITLES[name]}`, `${lines.length} of ${facts.functionCount} functions.`, table(COLUMNS, lines.map(cells)));
+        for (const entry of lines) if (entry.lines !== undefined) parts.push(...linesTable(entry.name, entry.lines));
     }
     return `${parts.join('\n\n')}\n`;
 }

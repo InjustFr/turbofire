@@ -30,6 +30,22 @@ export interface SampleNode extends Estimate {
     function: number;
 }
 
+export interface OwnLine {
+    line: number;
+    samples: number;
+    outside: boolean;
+    possible: { name: string; line: number } | null;
+}
+
+export interface OwnLines {
+    samples: number;
+    lines: OwnLine[];
+}
+
+export interface FunctionLines extends OwnLines {
+    function: number;
+}
+
 interface Header {
     format: 'turbofire/1';
     runtime: string;
@@ -49,6 +65,7 @@ export interface SampleProfile extends Header {
     outside: Estimate;
     functions: SampleFunction[];
     nodes: SampleNode[];
+    lines: FunctionLines[];
 }
 
 export interface TraceProfile extends Header {
@@ -231,6 +248,52 @@ function readCounts(data: Partial<Record<string, unknown>>): boolean {
     return typeof counts === 'boolean' ? counts : refuse('counts', 'a boolean');
 }
 
+function positive(value: unknown, place: string): number {
+    return isInteger(value, 1) ? value : refuse(place, 'an exact integer of at least 1');
+}
+
+function readPossible(value: unknown, outside: boolean, place: string): OwnLine['possible'] {
+    if (value === null) return null;
+    if (!outside) refuse(place, 'null, as the line is not outside');
+    if (!isTuple(value, 2)) refuse(place, 'null or an array [name, line]');
+    const [name, line] = value;
+    if (typeof name !== 'string') refuse(`${place} name`, 'a string');
+    return { name, line: positive(line, `${place} line`) };
+}
+
+function readOwnLine(value: unknown, place: string): OwnLine {
+    if (!isTuple(value, 4)) refuse(place, 'an array [line, samples, outside, possible]');
+    const [line, samples, outside, possible] = value;
+    if (typeof outside !== 'boolean') refuse(`${place} outside`, 'a boolean');
+    return {
+        line: positive(line, `${place} line`),
+        samples: positive(samples, `${place} samples`),
+        outside,
+        possible: readPossible(possible, outside, `${place} possible`),
+    };
+}
+
+function readLines(value: unknown, functions: number): FunctionLines[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) refuse('lines', 'an array');
+    const listed = new Set<number>();
+    return value.map((entry: unknown, index): FunctionLines => {
+        const place = `lines[${index}]`;
+        if (!isTuple(entry, 3)) refuse(place, 'an array [function, samples, lines]');
+        const [fn, total, own] = entry;
+        if (!isInteger(fn, 0) || fn >= functions) refuse(`${place} function`, 'an index of functions');
+        if (listed.has(fn)) refuse(`${place} function`, 'a function not listed before');
+        listed.add(fn);
+        const samples = positive(total, `${place} samples`);
+        if (!Array.isArray(own)) refuse(`${place} lines`, 'an array');
+        const lines = own.map((line: unknown, at) => readOwnLine(line, `${place} lines[${at}]`));
+        if (lines.reduce((sum, line) => sum + line.samples, 0) > samples) {
+            refuse(`${place} lines`, 'no more samples than the total of the function');
+        }
+        return { function: fn, samples, lines };
+    });
+}
+
 function readSample(data: Partial<Record<string, unknown>>): SampleProfile {
     const header = readHeader(data);
     const counts = readCounts(data);
@@ -248,7 +311,8 @@ function readSample(data: Partial<Record<string, unknown>>): SampleProfile {
     };
     const functions = list(data, 'functions').map((entry, index) => readSampleFunction(entry, index, counts));
     const nodes = list(data, 'nodes').map((node, index) => readSampleNode(node, index, functions.length, measured));
-    const profile: SampleProfile = { ...header, mode: 'sample', counts, ...figures, functions, nodes };
+    const lines = readLines(data['lines'], functions.length);
+    const profile: SampleProfile = { ...header, mode: 'sample', counts, ...figures, functions, nodes, lines };
     checkEstimates(profile);
     return profile;
 }
