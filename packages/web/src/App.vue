@@ -7,11 +7,15 @@ import { useAddress } from './application/useAddress.ts';
 import { reading } from './application/useReading.ts';
 import FullName from './presentation/components/FullName.vue';
 import { useFormat } from './presentation/useFormat.ts';
+import { useNarrow } from './presentation/useNarrow.ts';
 
 const { t } = useI18n();
 const { date } = useFormat();
 const address = useAddress();
 const route = useRoute();
+const narrow = useNarrow();
+const overview = computed(() => route.path === '/overview');
+const SHORTENED = 18;
 const main = ref<HTMLElement>();
 
 const open = computed(() => address.profile.value !== '');
@@ -45,10 +49,13 @@ watch(
                 </nav>
                 <div class="side__profile">
                     <template v-if="open && reading">
-                        <span class="side__label"><FullName :text="reading.label" /></span>
-                        <span class="side__date">{{ date(reading.createdAt) }}</span>
+                        <span v-if="!narrow" class="side__label"><FullName :text="reading.label" /></span>
+                        <span v-else-if="!overview" class="side__label">
+                            <FullName :text="reading.label" :shown="reading.label.length > SHORTENED ? `…${reading.label.slice(1 - SHORTENED)}` : undefined" />
+                        </span>
+                        <span v-if="!narrow || overview" class="side__date">{{ date(reading.createdAt) }}</span>
                     </template>
-                    <RouterLink :to="{ path: '/' }">{{ t('nav.change') }}</RouterLink>
+                    <RouterLink class="side__change" :to="{ path: '/' }">{{ t('nav.change') }}</RouterLink>
                 </div>
             </header>
             <main id="content" ref="main" class="main" tabindex="-1">
@@ -153,32 +160,56 @@ watch(
     }
 
     .side {
-        flex-flow: row wrap;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            'name profile change'
+            'views views views';
         align-items: center;
-        gap: var(--space-8) var(--space-16);
-        padding: var(--space-8) var(--page-pad);
+        gap: var(--space-8) var(--space-12);
+        padding: var(--space-8);
         border-right: 0;
         border-bottom: var(--space-1) solid var(--border);
     }
 
     .side__name {
+        grid-area: name;
         padding: 0;
         font-size: var(--text-medium);
     }
 
     .side__views {
-        flex-flow: row wrap;
+        grid-area: views;
+        flex-direction: row;
+        justify-content: space-between;
+        gap: 0;
+        overflow-x: auto;
+        white-space: nowrap;
     }
 
     .side__view {
-        padding: var(--space-4) var(--space-8);
+        padding: var(--space-4) var(--space-2);
     }
 
     .side__profile {
-        flex-flow: row wrap;
-        column-gap: var(--space-12);
-        width: 100%;
-        padding: 0;
+        display: contents;
+    }
+
+    .side__label,
+    .side__date {
+        grid-area: profile;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .side__label :deep(wbr) {
+        display: none;
+    }
+
+    .side__change {
+        grid-area: change;
     }
 }
 </style>

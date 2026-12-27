@@ -15,7 +15,7 @@ const { signed } = useFormat();
         <span v-if="!part" class="change">
             {{ figure.before === null ? '' : format(figure.before) }} → {{ figure.after === null ? '' : format(figure.after) }}
         </span>
-        <span class="change change--difference">
+        <span class="change" :class="figure.difference === 0 ? 'change--same' : 'change--difference'">
             {{ signed(figure.difference, format) }}<template v-if="figure.possibleNoise">, {{ t('compare.noise') }}</template>
         </span>
     </template>
@@ -28,6 +28,10 @@ const { signed } = useFormat();
 
 .change--difference {
     font-weight: 600;
+}
+
+.change--same {
+    color: var(--muted);
 }
 
 @media (width < 48rem) {

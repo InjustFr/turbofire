@@ -3,7 +3,7 @@ import type { Tree } from './stack.ts';
 
 export const MOST_LEVELS = 200;
 export const MOST_BLOCKS = 5000;
-export const FIRST_ROWS = 12;
+export const FIRST_ROWS = 8;
 
 export interface Paths {
     row: Int32Array;

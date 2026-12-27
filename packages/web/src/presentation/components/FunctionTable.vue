@@ -12,12 +12,11 @@ import DataTable from './DataTable.vue';
 import FullName from './FullName.vue';
 import NoteLine from './NoteLine.vue';
 
-const props = defineProps<{ rows: Row[]; summary: Summary; hot: number | null; memory?: boolean }>();
+const props = defineProps<{ rows: Row[]; summary: Summary; hot: number | null; memory?: boolean; title?: string }>();
 const { t } = useI18n();
 const { count, duration, size } = useFormat();
 const address = useAddress();
 const narrow = useNarrow();
-const compact = useNarrow('90rem');
 
 const columns = computed<Column[]>(() => {
     const column = (key: string, text: string, numeric = true): Column => ({
@@ -33,7 +32,7 @@ const columns = computed<Column[]>(() => {
     const self = column('selfTime', t('table.selfTime'));
     const total = column('totalTime', t('table.totalTime'));
     const last = props.memory ? [column('memory', props.summary.sampled ? t('table.allocated') : t('table.peak'))] : [];
-    return compact.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
+    return narrow.value ? [name, calls, self, caller, perCall, total, ...last] : [name, caller, calls, perCall, self, total, ...last];
 });
 
 function sort(key: string): void {
@@ -44,11 +43,11 @@ function sort(key: string): void {
 </script>
 
 <template>
-    <NoteLine v-if="summary.sampled">{{ t('table.blankCalls') }} {{ t('table.blankPeak') }}</NoteLine>
     <section class="functions panel">
-        <p class="functions__order">
+        <div class="functions__order">
+            <h2 v-if="title" class="functions__title">{{ title }}</h2>
             <CallOrder :active="address.sort.value === 'call'" @choose="address.change({ sort: null, dir: null, page: null })" />
-        </p>
+        </div>
         <DataTable
             :label="t('table.title')"
             :columns="columns"
@@ -85,13 +84,47 @@ function sort(key: string): void {
             </template>
         </DataTable>
     </section>
+    <slot />
+    <NoteLine v-if="summary.sampled">{{ t('table.blankCalls') }} {{ t('table.blankPeak') }}</NoteLine>
 </template>
 
 <style scoped>
 .functions__order {
     display: flex;
+    gap: var(--space-12);
+    align-items: center;
     justify-content: flex-end;
     margin: 0 0 var(--space-8);
+}
+
+.functions__order > button {
+    flex: none;
+}
+
+.functions__title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+@media (48rem <= width < 90rem) {
+    .functions :deep(.table__head),
+    .functions :deep(.table__cell) {
+        padding-inline: var(--space-4);
+    }
+
+    .functions :deep(.table__box--name) {
+        max-width: 18vw;
+    }
+
+    .functions :deep(.table__box--caller) {
+        max-width: 12vw;
+    }
+
+    .functions :deep(.table__box .name__part) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
 }
 
 .function {

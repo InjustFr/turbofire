@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { NODE_PROFILE } from '../../profile/tests/node-profile.ts';
 import { PHP_PROFILE, PHP_SAMPLE_PROFILE } from '../../profile/tests/php-profile.ts';
 import { callsPage, flamePage } from '../src/infrastructure/graphs.ts';
-import { detail, load, overview } from '../src/infrastructure/store.ts';
+import { comparison, detail, differenceDetail, differencePage, load, overview } from '../src/infrastructure/store.ts';
 
 const ORDER = { page: 1, sort: 'call', dir: 'desc' } as const;
 
@@ -33,6 +33,31 @@ describe('the figures of the page', () => {
         expect(shown.sentence.target?.name).toBe('work');
         expect(shown.garbage).toBe(0.6);
         expect(shown.table.rows.map((row) => row.name)).toEqual(['(garbage collector)', 'run.js', 'work']);
+    });
+
+    it('tell two functions of the same name apart by their file in a comparison', () => {
+        const calling = (time: number): string =>
+            JSON.stringify({
+                format: 'turbofire/1',
+                runtime: 'php',
+                runtimeVersion: '8.5.0',
+                mode: 'trace',
+                createdAt: 1,
+                label: 'GET /',
+                time: 2 * time + 2,
+                peakMemory: 0,
+                droppedCalls: 0,
+                outside: [0, 0, 0],
+                functions: [['A::x', '/a.php', 1], ['A::x', '/b.php', 1], ['z', '/z.php', 1]],
+                nodes: [[-1, 0, 1, 1, 0, 0], [-1, 1, 1, 1, 0, 0], [0, 2, 1, time, 0, 0], [1, 2, 1, time, 0, 0]],
+            });
+        const compared = comparison(calling(1), calling(9));
+        if (compared === 'tooManyFunctions') throw new Error(compared);
+        const rows = differencePage(compared, 'name', 'asc', 'all', 1).rows;
+        expect(rows.map((row) => [row.name, row.file, row.twin])).toEqual([['A::x', '/a.php', true], ['A::x', '/b.php', true], ['z', '/z.php', false]]);
+        const z = differenceDetail(compared, rows[2]?.id ?? -1, 1);
+        expect(z?.fn.twin).toBe(false);
+        expect(z?.callers.rows.map((caller) => [caller.file, caller.twin])).toEqual([['/a.php', true], ['/b.php', true]]);
     });
 
     it('are estimated, with blank counts and callers by time, for a sampled profile', () => {
@@ -109,6 +134,18 @@ describe('the figures of the page', () => {
         expect(callers('calls', 'desc')).toEqual([101, 100, 99]);
         expect(callers('calls', 'asc')).toEqual([1, 2, 3]);
         expect(callers('call', 'desc')).toEqual([1, 2, 3]);
+    });
+
+    it('pick the script, the slowest function, its caller and the largest self times, in call order', () => {
+        const functions = Array.from({ length: 30 }, (_, index) => [index === 0 ? 'include /a.php' : `f${index}`, '/a.php', index + 1]);
+        const selves = functions.map((_, index) => (index === 29 ? 500 : index >= 10 && index < 20 ? index : 1));
+        const nodes = selves.map((self, index) => [index === 29 ? 25 : index === 0 ? -1 : 0, index, 1, self, 0, 0]);
+        const loaded = load(traced(functions, nodes, selves.reduce((total, self) => total + self, 0)));
+        const names = (sort: 'call' | 'selfTime') => overview(loaded, sort, 'desc', 0.005).table.rows.map((row) => row.name);
+        expect(names('call')).toEqual(['a.php', 'f13', 'f14', 'f15', 'f16', 'f17', 'f18', 'f19', 'f25', 'f29']);
+        expect(names('selfTime').slice(0, 3)).toEqual(['f29', 'f19', 'f18']);
+        expect(overview(loaded, 'call', 'desc', 0.005).table.total).toBe(30);
+        expect(detail(loaded, 29, ORDER, ORDER)?.block).not.toBeNull();
     });
 
     it('draw no graph without a call or without time', () => {

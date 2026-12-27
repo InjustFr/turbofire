@@ -52,7 +52,6 @@ function typed(): void {
         <WarningNotes :summary="data.summary" :inflated="[]" />
         <p v-if="nothing">{{ nothing }}</p>
         <template v-else>
-            <NoteLine v-if="data.summary.sampled && address.sort.value === 'call'">{{ t('order.sampled') }}</NoteLine>
             <p class="search">
                 <label>
                     {{ t('table.search') }}
@@ -67,6 +66,7 @@ function typed(): void {
             <template v-else>
                 <FunctionTable :rows="data.table.rows" :summary="data.summary" :hot="data.slowest" memory />
                 <PagerBar :page="data.table.page" :pages="data.table.pages" @go="(page) => address.change({ page })" />
+                <NoteLine v-if="data.summary.sampled && address.sort.value === 'call'">{{ t('order.sampled') }}</NoteLine>
             </template>
         </template>
     </section>

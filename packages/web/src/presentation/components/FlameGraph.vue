@@ -4,11 +4,12 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useAddress } from '../../application/useAddress.ts';
 import type { FlameBlock, Measure, NamedFlame } from '../../domain/model.ts';
-import { segments } from '../../domain/format.ts';
+import { FIRST_ROWS } from '../../domain/flame.ts';
+import { blockParts, shortName } from '../../domain/format.ts';
 import { useFormat } from '../useFormat.ts';
 import FullName from './FullName.vue';
 
-const FIRST_LEVELS = 12;
+const MANY_LEVELS = 12;
 
 const props = withDefaults(
     defineProps<{ flame: NamedFlame; total: number; sampled: boolean; measure?: Measure; zoomable?: boolean; zoom?: number; find?: string }>(),
@@ -24,11 +25,13 @@ const expanded = ref(false);
 const current = ref(0);
 const read = ref('');
 const graph = ref<HTMLElement>();
+let held = '';
 watch(
     () => props.flame.blocks,
     () => {
         current.value = 0;
         read.value = '';
+        held = '';
     },
 );
 watch(
@@ -55,7 +58,7 @@ const rows = computed(() => {
     const { drawn } = props.flame;
     const tops = new Map<number, number>();
     const folds: { row: number; count: number }[] = [];
-    const most = collapsed.value ? FIRST_LEVELS : Infinity;
+    const most = collapsed.value ? FIRST_ROWS : Infinity;
     let used = 0;
     for (let level = 0; level < drawn && used < most; level++) {
         const range = ranges.value.find(([from]) => from === level);
@@ -69,7 +72,7 @@ const rows = computed(() => {
 const shown = computed(() => props.flame.blocks.map((block, index) => ({ block, index })).filter(({ block }) => rows.value.tops.has(block.level)));
 const markedName = computed(() => (props.flame.marked === null ? undefined : props.flame.names[props.flame.marked]));
 const markedShown = computed(() => shown.value.some(({ block }) => block.id !== null && block.id === props.flame.marked));
-const foldable = computed(() => !props.zoomable && (props.flame.drawn > FIRST_LEVELS || props.flame.folded.length > 0));
+const foldable = computed(() => !props.zoomable && (props.flame.drawn > FIRST_ROWS || props.flame.folded.length > 0));
 
 function toggle(): void {
     expanded.value = !expanded.value;
@@ -82,8 +85,8 @@ function toggle(): void {
 
 const nameOf = (block: FlameBlock): string => (block.id === null ? '' : (props.flame.names[block.id] as string));
 
-function label(block: FlameBlock): string {
-    const name = block.id === null ? t('flame.group', { count: count(block.grouped) }, block.grouped) : nameOf(block);
+function label(block: FlameBlock, shorten = false): string {
+    const name = block.id === null ? t('flame.group', { count: count(block.grouped) }, block.grouped) : shorten ? shortName(nameOf(block)) : nameOf(block);
     const calls = block.calls === null ? t('flame.unknownCalls') : t('flame.calls', { count: count(block.calls) }, block.calls);
     const of = t(props.measure === 'time' ? 'measure.ofTime' : props.sampled ? 'measure.ofAllocated' : 'measure.ofGrowth');
     const params = { name, figure: figure(block.value, props.measure), share: share(block.value / props.total), of, calls };
@@ -99,7 +102,18 @@ function choose(block: FlameBlock): void {
 
 function focused(index: number, block: FlameBlock): void {
     current.value = index;
-    read.value = label(block);
+    held = label(block, !props.zoomable);
+    read.value = held;
+}
+
+function hover(block: FlameBlock): void {
+    read.value = label(block, !props.zoomable);
+}
+
+function leave(blurred: boolean): void {
+    if (props.zoomable) return;
+    if (blurred) held = '';
+    read.value = held;
 }
 
 function focusBlock(index: number): void {
@@ -173,33 +187,43 @@ async function move(event: KeyboardEvent): Promise<void> {
                     :aria-disabled="!zoomable && block.id === null"
                     :title="label(block)"
                     @focus="focused(index, block)"
-                    @mouseenter="read = label(block)"
+                    @blur="leave(true)"
+                    @mouseenter="hover(block)"
+                    @mouseleave="leave(false)"
                     @click="choose(block)"
                 >
                     <span class="flame__text" aria-hidden="true">
-                        <span class="flame__name">
-                            <span class="flame__fit" />
-                            <span v-if="block.id === null" class="flame__part">{{ t('flame.more', { count: count(block.grouped) }) }}</span>
-                            <template v-else>
-                                <span v-for="(part, at) in segments(nameOf(block)).reverse()" :key="at" class="flame__part">{{ part }}</span>
-                            </template>
-                        </span>
+                        <span class="flame__fit" />
                         <span class="flame__time">{{ figure(block.value, measure) }}</span>
+                        <span v-if="block.id === null" class="flame__part">{{ t('flame.more', { count: count(block.grouped) }) }}</span>
+                        <template v-else>
+                            <span v-for="(part, at) in blockParts(nameOf(block)).reverse()" :key="at" class="flame__part">{{ part }}</span>
+                        </template>
                     </span>
                 </button>
             </div>
         </div>
-        <p class="flame__read">{{ read || t(zoomable ? 'flame.zoomHint' : 'flame.hint') }}</p>
-        <p v-if="markedShown && markedName !== undefined" class="flame__legend">
-            <span class="flame__swatch" aria-hidden="true" />
-            <i18n-t :keypath="measure === 'time' ? 'flame.slowest' : 'flame.mostMemory'" scope="global" tag="span">
-                <template #name><FullName :text="markedName" :most="48" /></template>
-            </i18n-t>
-        </p>
-        <p class="flame__about">
-            <template v-if="flame.levels > FIRST_LEVELS">
+        <p v-if="zoomable" class="flame__read">{{ read || t('flame.zoomHint') }}</p>
+        <div class="flame__caption" :class="{ 'flame__caption--one': !zoomable }">
+            <p class="flame__line">
+                <span v-if="!zoomable && read" class="flame__now">{{ read }}</span>
+                <template v-else>
+                    <span v-if="markedShown && markedName !== undefined" class="flame__legend">
+                        <span class="flame__swatch" aria-hidden="true" />
+                        <i18n-t :keypath="measure === 'time' ? 'flame.slowest' : 'flame.mostMemory'" scope="global" tag="span">
+                            <template #name><FullName :text="markedName" :shown="shortName(markedName)" /></template>
+                        </i18n-t>
+                    </span>
+                    <span v-if="!zoomable && flame.tooNarrow > 0">{{ t('flame.narrow', { count: count(flame.tooNarrow) }, flame.tooNarrow) }}</span>
+                </template>
+            </p>
+            <button v-if="foldable" type="button" class="button" :aria-expanded="expanded" @click="toggle">
+                {{ expanded ? t('flame.fewer', { count: FIRST_ROWS }) : t('flame.all') }}
+            </button>
+        </div>
+        <p v-if="zoomable || expanded || !foldable" class="flame__about">
+            <template v-if="flame.levels > (zoomable ? MANY_LEVELS : FIRST_ROWS)">
                 <span>{{ t('flame.levels', { count: count(flame.levels) }, flame.levels) }}</span>
-                <span v-if="collapsed && flame.drawn > FIRST_LEVELS && flame.folded.length === 0">{{ t('flame.first', { count: rows.used }) }}</span>
                 <i18n-t v-if="markedName !== undefined && flame.hotLevel !== null" :keypath="flame.blocks.some((block) => block.kept) ? 'flame.heaviest' : 'flame.appears'" scope="global" tag="span">
                     <template #name><FullName :text="markedName" :most="48" /></template>
                     <template #level>{{ count(flame.hotLevel) }}</template>
@@ -210,11 +234,8 @@ async function move(event: KeyboardEvent): Promise<void> {
                 <template #count>{{ count(flame.spread) }}</template>
             </i18n-t>
             <span v-if="flame.capped > 0">{{ t('flame.capped', { count: count(flame.capped) }, flame.capped) }}</span>
-            <span v-if="flame.tooNarrow > 0">{{ t('flame.narrow', { count: count(flame.tooNarrow) }, flame.tooNarrow) }}</span>
+            <span v-if="zoomable && flame.tooNarrow > 0">{{ t('flame.narrow', { count: count(flame.tooNarrow) }, flame.tooNarrow) }}</span>
         </p>
-        <button v-if="foldable" type="button" class="button" :aria-expanded="expanded" @click="toggle">
-            {{ expanded ? t('flame.fewer', { count: FIRST_LEVELS }) : t('flame.all') }}
-        </button>
     </section>
 </template>
 
@@ -310,22 +331,13 @@ async function move(event: KeyboardEvent): Promise<void> {
 
 .flame__text {
     display: flex;
+    flex-direction: row-reverse;
     flex-wrap: wrap;
-    column-gap: var(--space-8);
+    justify-content: flex-end;
     height: 1.25rem;
     margin-inline: var(--space-8);
     overflow: hidden;
     line-height: 1.25rem;
-}
-
-.flame__name {
-    display: flex;
-    flex-direction: row-reverse;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    min-width: 0;
-    height: 1.25rem;
-    overflow: hidden;
 }
 
 .flame__fit {
@@ -338,11 +350,79 @@ async function move(event: KeyboardEvent): Promise<void> {
     white-space: pre;
 }
 
+.flame__time + .flame__part {
+    margin-right: var(--space-8);
+}
+
+.flame__caption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8) var(--space-16);
+    align-items: center;
+    justify-content: space-between;
+    margin-top: var(--space-8);
+}
+
+.flame__line {
+    display: flex;
+    flex: 1 1 16rem;
+    flex-wrap: wrap;
+    gap: var(--space-4) var(--space-16);
+    min-width: 0;
+    margin: 0;
+    color: var(--muted);
+}
+
+.flame__now {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .flame__legend {
     display: flex;
     gap: var(--space-8);
     align-items: center;
-    overflow-x: auto;
+    min-width: 0;
+}
+
+.flame__legend > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.flame__legend :deep(.name__part) {
+    white-space: normal;
+}
+
+@media (width >= 90rem) {
+    .flame__caption--one,
+    .flame__caption--one .flame__line {
+        flex-wrap: nowrap;
+    }
+
+    .flame__caption--one .flame__line > span {
+        flex: none;
+    }
+
+    .flame__caption--one .flame__line > .flame__legend,
+    .flame__caption--one .flame__line > .flame__now {
+        flex: 0 1 auto;
+    }
+
+    .flame__caption--one .flame__legend > span:last-child,
+    .flame__caption--one .flame__now {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .flame__caption--one .flame__legend :deep(.name__part) {
+        white-space: nowrap;
+    }
+
+    .flame__caption--one .flame__legend :deep(wbr) {
+        display: none;
+    }
 }
 
 .flame__swatch {
