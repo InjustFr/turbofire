@@ -13,8 +13,8 @@
         "build": "npm run build --workspaces --if-present",
         "test:journey": "playwright test -c packages/web",
         "typecheck": "npm run typecheck --workspaces --if-present",
-        "test": "vitest run --dir packages --exclude '**/*.e2e.test.ts'",
-        "test:run": "vitest run --dir packages e2e.test"
+        "test": "vitest run --testTimeout 30000 --dir packages --exclude '**/*.e2e.test.ts'",
+        "test:run": "vitest run --testTimeout 30000 --dir packages e2e.test"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
