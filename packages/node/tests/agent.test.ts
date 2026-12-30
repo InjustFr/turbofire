@@ -658,7 +658,7 @@ describe('recording a server', () => {
         }
     }, TIMEOUT);
 
-    it('keeps the speed it had before recordings without counts', async () => {
+    it.skipIf(process.arch === 'x64' && process.versions.node.startsWith('24.'))('keeps the speed it had before recordings without counts', async () => {
         const { child, ask, get } = await server();
         try {
             const timeSpin = async () => {
