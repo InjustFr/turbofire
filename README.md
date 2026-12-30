@@ -204,6 +204,8 @@ curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/stop
 
 `/stop` answers with the path of the profile, which covers everything the process did in between. The listener only exists when a token is set, and only on `127.0.0.1`.
 
+Parts of the program can stay slower after `/stop`, both with `TURBOFIRE_COUNTS=1` and without it. This was seen on Node 22.16, 22.24, 24.24 and 26.15; other versions were not measured. The speed may come back by itself while the program runs, and restarting the server gives it back.
+
 | Variable | Default | |
 |---|---|---|
 | `TURBOFIRE_TRACE` | unset | `1` records from start to exit |
@@ -249,7 +251,7 @@ What a Node profile is and is not:
 - Waiting (timers, network, `await`) is reported apart, as idle time, and charged to no function.
 - Memory is what was allocated on the JavaScript heap. `Buffer` contents and other native memory are not in it.
 - Call counts are exact but per function, not per caller, and absent for `async` functions, generators, the top level of a file and Node's own functions. While counting, V8 runs the program unoptimised, so **times are inflated**.
-- V8 can **inline** a function: copy it into its caller to run faster. In a server that has already handled requests, the time and memory of such a function can then be charged to its caller, so a function's own time may include functions it calls. Starting a recording makes V8 discard its optimised code and compile it again, which avoids this when the caller does little work of its own, but not always; code runs a little slower while V8 does it. When the program collects its own coverage (`NODE_V8_COVERAGE`), the code is not discarded. A function's page, `report` and the MCP server show the lines where it spends its own time, with their estimated share. A line outside the function is time in code V8 inlined into it, and the function declared there is named only as possible.
+- V8 can **inline** a function: copy it into its caller to run faster. In a server that has already handled requests, the time and memory of such a function can then be charged to its caller, so a function's own time may include functions it calls. Starting a recording makes V8 discard its optimised code and compile it again, which avoids this when the caller does little work of its own, but not always; code runs a little slower while V8 does it, and can stay slower after `/stop` (see above). When the program collects its own coverage (`NODE_V8_COVERAGE`), the code is not discarded. A function's page, `report` and the MCP server show the lines where it spends its own time, with their estimated share. A line outside the function is time in code V8 inlined into it, and the function declared there is named only as possible.
 - A server recording includes, under Node's own functions, the work Node does to receive `/start` and `/stop`, so even an idle server shows some.
 - Only the main thread is recorded; worker threads run normally. A forked process writes its own profile.
 - A long recording grows in memory, and `/stop` blocks the event loop while it writes.
