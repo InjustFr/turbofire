@@ -18,7 +18,7 @@ P
 for name in sampled traced hidden_from; do
 printf '<?php\nfunction %s_work(): void { $end = hrtime(true) + 500_000_000; while (hrtime(true) < $end); }\n%s_work(); echo "%s";\n' "$name" "$name" "$name" > "/site/$name.php"
 done
-printf 'extension=/build/modules/turbofire.so\nturbofire.token=secret\nturbofire.output_dir=/tmp/profiles\n' > "$PHP_INI_DIR/conf.d/zz-turbofire.ini"
+printf 'memory_limit=64M\nextension=/build/modules/turbofire.so\nturbofire.token=secret\nturbofire.output_dir=/tmp/profiles\n' > "$PHP_INI_DIR/conf.d/zz-turbofire.ini"
 printf '{\n admin off\n frankenphp {\n  worker /site/index.php 1\n }\n}\n:8099 {\n root * /site\n php_server\n}\n' > /site/Caddyfile
 frankenphp run --config /site/Caddyfile >/tmp/server.log 2>&1 & server=$!
 for _ in $(seq 40); do curl -sf localhost:8099/plain.php >/dev/null && break; sleep 0.25; done
