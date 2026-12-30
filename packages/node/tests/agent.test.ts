@@ -559,7 +559,7 @@ describe('figures, against answers the agent did not compute', () => {
 async function server(extra: Record<string, string> = {}) {
     const script = app(
         'server.cjs',
-        `function hit() {}
+        `function hit() {} function inc(a, b) { return (a + b) | 0 } function chunk(n) { for (let i = 0; i < 1000; i++) n = inc(n, i); return n } function spin() { let n = 0; for (let i = 0; i < 1e4; i++) n = chunk(n); return n }
         function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
         function primes(limit) { let found = 0; for (let n = 2; n < limit; n++) { let prime = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break } if (prime) found++ } return found }
         const fresh = () => new Function('function add(a, b) { return (a + b) | 0 } function batch(n) { for (let i = 0; i < 1000; i++) n = add(n, i); return n } let n = 0; for (let i = 0; i < 1e4; i++) n = batch(n); return n')
@@ -568,6 +568,7 @@ async function server(extra: Record<string, string> = {}) {
             if (request.url === '/primes') return response.end(String(primes(60000)))
             if (request.url === '/handle') { let total = 0; for (let i = 0; i < 2e6; i++) total = (total + i) | 0; return response.end(String(total + primes(20000))) }
             if (request.url === '/exit') return response.end('bye', () => process.exit())
+            if (request.url === '/spin') { const from = performance.now(); spin(); return response.end(String(performance.now() - from)) }
             if (request.url === '/fib') { const from = performance.now(); fib(27); return response.end(String(performance.now() - from)) }
             for (let i = 0; i < 1000; i++) hit()
             const end = performance.now() + Number(request.url.slice(1)); while (performance.now() < end);
@@ -652,6 +653,30 @@ describe('recording a server', () => {
             }
 
             expect(median(ratios)).toBeLessThan(0.65);
+        } finally {
+            child.kill('SIGKILL');
+        }
+    }, TIMEOUT);
+
+    it('keeps the speed it had before recordings without counts', async () => {
+        const { child, ask, get } = await server();
+        try {
+            const timeSpin = async () => {
+                const times = [];
+                for (let i = 0; i < 5; i++) times.push(Number(await get('/spin')));
+                return median(times);
+            };
+            for (let i = 0; i < 40; i++) await get('/spin');
+            const before = await timeSpin();
+            const ratios = [];
+            for (let recording = 0; recording < 5; recording++) {
+                await ask('/start');
+                for (let i = 0; i < 20; i++) await get('/spin');
+                await ask('/stop');
+                ratios.push((await timeSpin()) / before);
+            }
+
+            expect(median(ratios)).toBeLessThan(2.5);
         } finally {
             child.kill('SIGKILL');
         }
