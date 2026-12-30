@@ -433,15 +433,16 @@ static zend_string *tf_request_label(void)
 	return label.s;
 }
 
-static void tf_json_string(smart_str *out, const char *value, size_t length)
+static bool tf_json_string(smart_str *out, const char *value, size_t length)
 {
 	zval text;
 	ZVAL_STRINGL(&text, value, length);
-	php_json_encode(out, &text, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_INVALID_UTF8_SUBSTITUTE);
+	bool encoded = php_json_encode(out, &text, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_INVALID_UTF8_SUBSTITUTE) == SUCCESS;
 	zval_ptr_dtor(&text);
+	return encoded;
 }
 
-static void tf_json_function(smart_str *out, const tf_function *function, bool sample)
+static bool tf_json_function(smart_str *out, const tf_function *function, bool sample)
 {
 	smart_str name = {0};
 	if (function->class_name) {
@@ -458,25 +459,25 @@ static void tf_json_function(smart_str *out, const tf_function *function, bool s
 	}
 	smart_str_0(&name);
 	smart_str_appendc(out, '[');
-	tf_json_string(out, ZSTR_VAL(name.s), ZSTR_LEN(name.s));
+	bool encoded = tf_json_string(out, ZSTR_VAL(name.s), ZSTR_LEN(name.s));
 	smart_str_appendc(out, ',');
 	if (function->file) {
-		tf_json_string(out, ZSTR_VAL(function->file), ZSTR_LEN(function->file));
+		encoded = tf_json_string(out, ZSTR_VAL(function->file), ZSTR_LEN(function->file)) && encoded;
 	} else {
 		smart_str_appends(out, "null");
 	}
 	smart_str_append_printf(out, ",%" PRIu32 "%s]", function->line, sample ? ",null" : "");
 	smart_str_free(&name);
+	return encoded;
 }
 
-static void tf_json_label(smart_str *out)
+static bool tf_json_label(smart_str *out)
 {
 	if (TF(label)) {
-		tf_json_string(out, ZSTR_VAL(TF(label)), ZSTR_LEN(TF(label)));
-		return;
+		return tf_json_string(out, ZSTR_VAL(TF(label)), ZSTR_LEN(TF(label)));
 	}
 	const char *script = SG(request_info).path_translated ? SG(request_info).path_translated : "php";
-	tf_json_string(out, script, strlen(script));
+	return tf_json_string(out, script, strlen(script));
 }
 
 static const char *tf_refusal(const char *folder)
@@ -555,7 +556,7 @@ static void tf_report(bool sample)
 	uint64_t time = tree->last.time - TF(started).time;
 	smart_str out = {0};
 	smart_str_append_printf(&out, "{\"format\":\"turbofire/1\",\"runtime\":\"php\",\"runtimeVersion\":\"%s\",\"mode\":\"%s\",\"createdAt\":%" PRIu64 ",\"label\":", PHP_VERSION, sample ? "sample" : "trace", created);
-	tf_json_label(&out);
+	bool encoded = tf_json_label(&out);
 	if (sample) {
 		smart_str_append_printf(&out, ",\"timeInterval\":%d,\"memoryInterval\":null,\"counts\":false,\"time\":%" PRIu64 ",\"idle\":null,\"droppedSamples\":%" PRIu64 ",\"outside\":[%" PRIu64 ",null]", TF_SAMPLE_INTERVAL, time, tree->dropped, tree->nodes[TF_ROOT].time);
 	} else {
@@ -567,7 +568,7 @@ static void tf_report(bool sample)
 		if (i) {
 			smart_str_appendc(&out, ',');
 		}
-		tf_json_function(&out, &TF(functions)[i], sample);
+		encoded = tf_json_function(&out, &TF(functions)[i], sample) && encoded;
 	}
 	smart_str_appends(&out, "],\"nodes\":[");
 	for (uint32_t i = 1; i < tree->count; i++) {
@@ -582,7 +583,11 @@ static void tf_report(bool sample)
 	}
 	smart_str_appends(&out, "]}\n");
 	smart_str_0(&out);
-	tf_write(&out, created);
+	if (encoded) {
+		tf_write(&out, created);
+	} else {
+		php_log_err("turbofire: cannot write the profile");
+	}
 	smart_str_free(&out);
 }
 
@@ -665,6 +670,7 @@ static void tf_start(tf_mode mode)
 
 static void tf_finish(void)
 {
+	zend_set_memory_limit(SIZE_MAX);
 	if (!TF(sampling)) {
 		tf_tree_charge(&TF(tree), tf_measure(TF_GLOBALS()));
 		TF(active) = false;
@@ -679,6 +685,7 @@ static void tf_finish(void)
 		}
 	}
 	tf_release();
+	zend_set_memory_limit(PG(memory_limit));
 }
 
 static PHP_RINIT_FUNCTION(turbofire)
