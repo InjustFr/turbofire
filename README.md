@@ -204,7 +204,7 @@ curl -X POST -H 'X-Turbofire: change-me' http://127.0.0.1:7226/stop
 
 `/stop` answers with the path of the profile, which covers everything the process did in between. The listener only exists when a token is set, and only on `127.0.0.1`.
 
-With `TURBOFIRE_COUNTS=1`, parts of the program can stay slower after `/stop`. Without it, this is still seen now and then on Node 24.24. Node 22.16, 22.24 and 26.15 kept their speed in our latest measures; other versions were not measured. The speed may come back by itself while the program runs, and restarting the server gives it back.
+With `TURBOFIRE_COUNTS=1`, parts of the program can stay slower after `/stop`. Without it, this can still happen now and then: it was seen on Node 24.24, on arm64 and x86. On x86, only Node 24.24 was measured since the latest change to reduce it; on arm64, Node 22.16, 22.24 and 26.15 kept their speed. The speed may come back by itself while the program runs, and restarting the server gives it back.
 
 | Variable | Default | |
 |---|---|---|
