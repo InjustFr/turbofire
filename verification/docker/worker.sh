@@ -4,7 +4,7 @@ mkdir -p /site && cat > /site/index.php <<'P'
 <?php
 function work(string $id): string { $end = hrtime(true) + 50_000_000; while (hrtime(true) < $end); return strrev($id); }
 $handler = function () {
-    echo work($_GET['id'] ?? 'none');
+    echo ($_GET['id'] ?? '') === 'hog' ? strlen(str_repeat('x', 200_000_000)) : work($_GET['id'] ?? 'none');
     $_SERVER['REQUEST_URI'] = '/changed';
     $_SERVER['REQUEST_METHOD'] = 'PUT';
 };
@@ -31,10 +31,12 @@ get -H 'X-Turbofire: wrong' localhost:8099/plain.php >/dev/null; expect "a wrong
 get -H 'X-Turbofire: secret' localhost:8099/plain.php >/dev/null; expect "the token records a request" 1
 get -H 'X-Turbofire: secret' "localhost:8099/index.php?id=hidden" >/dev/null; expect "the token records a worker request" 2
 get "localhost:8099/index.php?id=def" >/dev/null; expect "the next worker request is not recorded" 2
+[ "$(get "localhost:8099/index.php?id=hog")" != 200000000 ]; hog=$?
 newest=$(ls /tmp/profiles/*.json | tail -1)
 grep -q '"work"' "$newest" && echo "ok    the worker profile holds the called function" || { echo "WRONG the worker profile misses work()"; fail=1; }
 grep -q hidden "$newest" && { echo "WRONG the query string is in the profile"; fail=1; } || echo "ok    the query string is not in the profile"
 check(){ if [ "$1" = 0 ]; then echo "ok    $2"; else echo "WRONG $2"; fail=1; fi; }
+check $hog "a saved recording leaves memory_limit as it was"
 newest(){ ls -t /tmp/profiles/*.json | head -1; }
 rm -f /tmp/profiles/*.json
 secret=(-H 'X-Turbofire: secret')
