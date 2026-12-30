@@ -37,6 +37,12 @@ function list(session, listed) {
     listFunctions(listed, attempt(session, 'Profiler.getBestEffortCoverage')?.result ?? []);
 }
 
+function recompile(session) {
+    attempt(session, 'Debugger.disable');
+    attempt(session, 'Profiler.startPreciseCoverage', { callCount: false, detailed: false });
+    attempt(session, 'Profiler.stopPreciseCoverage');
+}
+
 function begin(session, counts, correcting, listed) {
     post(session, 'Profiler.enable');
     if (listed !== null) list(session, listed);
@@ -105,6 +111,7 @@ export function createRecorder({ outputDir, counts, label }) {
             try {
                 begin(next, counts, correcting, atLaunch ? null : listed);
             } catch (error) {
+                if (correcting && !atLaunch) recompile(next);
                 release(next);
                 throw error;
             }
@@ -139,6 +146,7 @@ export function createRecorder({ outputDir, counts, label }) {
                 };
                 return writeProfile(outputDir, created, `${JSON.stringify({ ...header, ...profile })}\n`);
             } finally {
+                if (correcting && !ending) recompile(current);
                 release(current);
             }
         },
