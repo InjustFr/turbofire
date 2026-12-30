@@ -8,13 +8,6 @@ const bin = join(import.meta.dirname, '../../../node_modules/.bin/turbofire');
 const folder = mkdtempSync(join(tmpdir(), 'turbofire-journey-'));
 const profiles = join(folder, 'profiles');
 
-const script = (rules: number) => `<?php
-function matches(int $rule, int $line): bool { for ($i = 0; $i < 20; $i++) { $rule = ($rule * 31 + $line) % 1000003; } return $rule < 0; }
-function priceFor(int $line): int { for ($rule = 0; $rule < ${rules}; $rule++) { matches($rule, $line); } return $line; }
-function show(): int { $total = 0; for ($line = 0; $line < 400; $line++) { $total += priceFor($line); } return $total; }
-show();
-`;
-
 const graphed = `<?php
 function cheap(): void {}
 function load(): string { return str_repeat('x', 100000); }
@@ -23,7 +16,7 @@ function work(): string { cheap(); spin(); return load(); }
 work();
 `;
 
-function record(source: string, name = 'orders.php'): string {
+function record(source: string, name: string): string {
     const path = join(folder, name);
     writeFileSync(path, source);
     writeFileSync(join(folder, 'php.ini'), `turbofire.output_dir=${profiles}\n`);
@@ -113,6 +106,27 @@ const sampled = (functions: string[], nodes: [number, number, number][]) =>
         nodes: nodes.map((node) => [...node, null]),
     });
 
+const orders = (createdAt: number, rules: number) =>
+    JSON.stringify({
+        format: 'turbofire/1',
+        runtime: 'php',
+        runtimeVersion: '8.5.0',
+        mode: 'trace',
+        createdAt,
+        label: 'orders.php',
+        time: 5_000_000 + rules * 400_000,
+        peakMemory: 0,
+        droppedCalls: 0,
+        outside: [0, 0, 0],
+        functions: [['orders.php', '/orders.php', 1], ['show', '/orders.php', 4], ['priceFor', '/orders.php', 3], ['matches', '/orders.php', 2]],
+        nodes: [
+            [-1, 0, 1, 100_000, 0, 0],
+            [0, 1, 1, 900_000, 0, 0],
+            [1, 2, 400, 4_000_000, 0, 0],
+            [2, 3, rules * 400, rules * 400_000, 0, 0],
+        ],
+    });
+
 let server: ChildProcess;
 let address = '';
 let before = '';
@@ -123,8 +137,10 @@ let errors: string[] = [];
 
 test.beforeAll(async () => {
     mkdirSync(profiles);
-    before = record(script(100));
-    after = record(script(50));
+    before = join(profiles, 'orders-before.json');
+    after = join(profiles, 'orders-after.json');
+    writeFileSync(before, orders(Date.UTC(2025, 2, 15, 12), 100));
+    writeFileSync(after, orders(Date.UTC(2025, 3, 15, 12), 50));
     graphs = basename(record(graphed, 'graphs.php'));
     writeFileSync(join(profiles, 'slow-deep.json'), deep(30, 1000));
     writeFileSync(join(profiles, 'broken.json'), '{"format":"turbofire/1","runtime":"php","mode":"trace",');
