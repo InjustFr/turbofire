@@ -737,6 +737,7 @@ describe('recording a server', () => {
                 const onPrimes = handlers.flatMap((row) => row.own?.lines ?? []).filter((line) => line.outside && line.line === 3);
 
                 expect(handlers.length).toBeGreaterThan(0);
+                expect(onPrimes.length).toBeGreaterThan(0);
                 expect(onPrimes.map((line) => line.possible)).toEqual(onPrimes.map(() => ({ name: 'primes', line: 3 })));
             }
         } finally {
