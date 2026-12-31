@@ -115,7 +115,10 @@ describe('the figures of the page', () => {
         const found = detail(loaded, id, ORDER, ORDER);
         expect(found?.fn).toMatchObject({ calls: row?.calls, timePerCall: null, peak: null, selfTime: row?.self.estimatedTime });
         expect(found?.fn.totalTime).toBe(row?.inclusive.estimatedTime);
-        expect(found?.callers.rows.map((caller) => caller.calls)).toEqual(found?.callers.rows.map(() => null));
+        expect(found?.callers.rows.map(({ name, calls, time }) => ({ name, calls, time }))).toEqual([
+            { name: 'work', calls: null, time: 1250000 },
+            { name: 'fib', calls: null, time: 1250000 },
+        ]);
     });
 
     it('keeps the dropped calls and the traced figures of analyze', () => {
